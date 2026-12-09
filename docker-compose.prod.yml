@@ -54,6 +54,9 @@ services:
     build:
       context: ./web
       dockerfile: ../deploy/Web.Dockerfile
+    environment:
+      NO_PROXY: api,localhost,127.0.0.1
+      no_proxy: api,localhost,127.0.0.1
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/').then(response => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))"]
@@ -65,6 +68,8 @@ services:
     restart: unless-stopped
     environment:
       DINEHUB_DOMAIN: ${DINEHUB_DOMAIN:?Set DINEHUB_DOMAIN in .env}
+      NO_PROXY: api,web,localhost,127.0.0.1
+      no_proxy: api,web,localhost,127.0.0.1
     ports:
       - "80:80"
       - "443:443"

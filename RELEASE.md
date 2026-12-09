@@ -1,6 +1,6 @@
 # DineHub Stage 6
 
-Deployment artifacts cover the staff web UI, API, PostgreSQL and Redis behind one HTTPS hostname. The Android customer app has an EAS profile for a directly installable APK. A public hostname and APK download link are pending deployment and build.
+Deployment artifacts cover the staff web UI, API, PostgreSQL and Redis behind one HTTPS hostname. The Android customer app has an EAS profile for a directly installable APK. The stack has been verified on localhost with the seeded demo catalog. A public hostname and APK download link are pending deployment and build.
 
 ## Demo accounts
 
