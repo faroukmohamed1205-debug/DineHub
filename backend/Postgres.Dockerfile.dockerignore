@@ -1,0 +1,4 @@
+**
+!db/
+!db/schema.sql
+!db/seed.sql

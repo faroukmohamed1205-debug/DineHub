@@ -1,0 +1,46 @@
+services:
+  postgres:
+    build:
+      context: .
+      dockerfile: backend/Postgres.Dockerfile
+    environment:
+      POSTGRES_DB: dinehub
+      POSTGRES_USER: dinehub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "dinehub", "-d", "dinehub"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  api:
+    build: ./backend
+    environment:
+      PGHOST: postgres
+      PGUSER: dinehub
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      PGDATABASE: dinehub
+      REDIS_URL: redis://redis:6379/0
+      IDENTITY_ISSUER: ${IDENTITY_ISSUER:-}
+      IDENTITY_AUDIENCE: ${IDENTITY_AUDIENCE:-}
+      IDENTITY_JWKS_URL: ${IDENTITY_JWKS_URL:-}
+      WALLET_WEBHOOK_SECRET: ${WALLET_WEBHOOK_SECRET:-}
+      WALLET_ADAPTER_URL: ${WALLET_ADAPTER_URL:-}
+      WALLET_ADAPTER_TOKEN: ${WALLET_ADAPTER_TOKEN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${API_PORT:-3000}:3000"
+volumes:
+  postgres:
