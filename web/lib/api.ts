@@ -12,7 +12,8 @@ export type ReservationStatus = "pending" | "confirmed" | "seated" | "completed"
 export type Reservation = {
   id: string;
   tableId: string;
-  customerPhone: string;
+  customerPhone: string | null;
+  noShow: boolean;
   partySize: number;
   slot: { startAt: string; endAt: string };
   status: ReservationStatus;
@@ -24,7 +25,8 @@ export type Order = {
   reservationId: string;
   status: OrderStatus;
   releaseAt: string;
-  items: { menuItemId: string; name: string; quantity: number }[];
+  preparationEtaAt: string | null;
+  items: { menuItemId: string; name: string; quantity: number; status: "placed" | "preparing" | "ready" }[];
 };
 
 export class ApiError extends Error {

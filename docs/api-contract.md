@@ -43,17 +43,17 @@ Fields below use `?null` for a field present with a nullable value.
 | Table | `id, branchId, label, capacity, mood` |
 | MenuItem | `id, branchId, name, description, pricePiastres, available` |
 | Slot | `startAt, endAt` |
-| Reservation | `id, branchId, tableId, customerPhone, partySize, slot: Slot, status, depositPiastres, expiresAt, createdAt` |
-| OrderItem | `menuItemId, name, quantity, unitPricePiastres, lineTotalPiastres` |
-| Order | `id, reservationId, status, items: OrderItem[], totalPiastres, releaseAt, createdAt` |
+| Reservation | `id, branchId, tableId, customerPhone?null, partySize, slot: Slot, status, noShow, depositPiastres, expiresAt, createdAt` |
+| OrderItem | `menuItemId, name, quantity, unitPricePiastres, lineTotalPiastres, status, prepMinutes` |
+| Order | `id, reservationId, status, items: OrderItem[], totalPiastres, releaseAt, createdAt, preparationEtaAt?null` |
 | Payment | `id, reservationId, purpose, method, status, amountPiastres, refundedPiastres, createdAt, checkoutUrl?null` |
 | Session | `sessionToken, expiresAt, principal` |
 
-Names, labels, addresses, descriptions, phone numbers, time zones, statuses and checkout URLs are strings. Capacity, party size and quantity are integers. Availability is boolean. `principal` is either `{type:"customer",phone}` or `{type:"staff",staffId,branchId,role}`. Staff roles are `reception`, `kitchen` and `manager`.
+Names, labels, addresses, descriptions, phone numbers, time zones, statuses and checkout URLs are strings. Capacity, party size and quantity are integers. Availability and `noShow` are boolean. `prepMinutes` is a positive integer. `principal` is either `{type:"customer",phone}` or `{type:"staff",staffId,branchId,role}`. Staff roles are `reception`, `kitchen` and `manager`.
 
 - Mood is `quiet`, `family`, `friends`, `window` or `study`.
-- Reservation status is `pending`, `confirmed`, `seated`, `completed`, `cancelled` or `expired`. Slots are half-open and finite. `expiresAt` is the original pending deadline in every status.
-- Order status is `placed`, `preparing`, `ready`, `served` or `cancelled`.
+- Reservation status is `pending`, `confirmed`, `seated`, `completed`, `cancelled` or `expired`. Slots are half-open and finite. `expiresAt` is the original pending deadline for bookings and 15 minutes after creation for walk-ins. `noShow` is true only for a reservation marked no-show. Its status is `cancelled`.
+- Order status is `placed`, `preparing`, `ready`, `served` or `cancelled`. Item preparation status is `placed`, `preparing` or `ready`.
 - Payment purpose is `deposit` or `balance`. Method is `cash` or `wallet`. Status is `pending`, `paid`, `failed`, `voided` or `refunded`. `checkoutUrl` is an HTTPS customer checkout URL when available for a pending wallet payment, otherwise null.
 
 ## Sessions and discovery
@@ -76,6 +76,9 @@ In the table, reception includes managers assigned to the same branch. Kitchen a
 | Method and path | Access | Body or query | Success | Additional errors |
 | --- | --- | --- | --- | --- |
 | POST `/v1/reservations` | Customer, keyed | `{tableId, partySize, slot:Slot}` | 201 Reservation | 409 IDEMPOTENCY_CONFLICT, SLOT_UNAVAILABLE, ACTIVE_RESERVATION_LIMIT |
+| POST `/v1/reservations/walk-in` | Reception, keyed | `{tableId, partySize, durationMinutes}` | 201 Reservation | 409 IDEMPOTENCY_CONFLICT, SLOT_UNAVAILABLE |
+| POST `/v1/reservations/{reservationId}/no-show` | Reception, keyed | No body | 200 Reservation | 409 IDEMPOTENCY_CONFLICT, INVALID_STATE |
+| POST `/v1/tables/{tableId}/move` | Reception, keyed | `{reservationId, destinationTableId}` | 200 Reservation | 409 IDEMPOTENCY_CONFLICT, INVALID_STATE, SLOT_UNAVAILABLE |
 | GET `/v1/reservations` | Customer or reception | Pagination, optional `status` | 200 list of Reservation | — |
 | GET `/v1/reservations/{reservationId}` | Owner or reception | No body | 200 Reservation | — |
 | PATCH `/v1/reservations/{reservationId}` | Owner or reception | `{status:"cancelled"\|"seated"\|"completed"}` | 200 Reservation | 409 INVALID_STATE, HOLD_EXPIRED, BALANCE_DUE |
@@ -84,12 +87,23 @@ In the table, reception includes managers assigned to the same branch. Kitchen a
 | GET `/v1/orders/{orderId}` | Owner, reception or kitchen | No body | 200 Order | — |
 | GET `/v1/branches/{branchId}/kitchen/orders` | Kitchen | Pagination | 200 list of released Order in placed, preparing or ready state | — |
 | PATCH `/v1/orders/{orderId}` | Owner, reception or kitchen | `{status:"cancelled"\|"preparing"\|"ready"\|"served"}` | 200 Order | 409 INVALID_STATE |
+| PATCH `/v1/orders/{orderId}/items/{itemId}` | Kitchen | `{status:"preparing"\|"ready"}` | 200 Order | 409 INVALID_STATE |
 
 Booking returns 400 `INVALID_REQUEST` if capacity is exceeded or the interval or party size is invalid. `SLOT_UNAVAILABLE` covers equal or overlapping active slots. `ACTIVE_RESERVATION_LIMIT` covers three active holds or reservations on the verified phone. Reads report overdue pending holds as expired. An operation requiring an unexpired hold returns `HOLD_EXPIRED` after the deadline.
 
 Owners can cancel pending or confirmed reservations. Reception can also seat confirmed reservations and complete seated ones. Completion requires every order to be served or cancelled and settlement resolved. `BALANCE_DUE` covers an unpaid balance or unresolved credit refund. A request for the current writable status returns the current representation after authorization. Illegal transitions return `INVALID_STATE`.
 
+A walk-in starts at server time and occupies the table for `durationMinutes` from 1 through 480. The reservation is created seated in the staff member’s branch with zero deposit and a null customer phone. It counts against table availability. Reception completes the session through the existing reservation PATCH. Booking and walk-in creation share the reservation idempotency key namespace.
+
+Reception may mark a confirmed booking no-show once its slot begins. The action releases the table, cancels open orders and uses the existing cancellation payment handling for voids and refunds. Repeating the action on a no-show returns the current reservation. The action reports the reservation as cancelled with `noShow: true`.
+
+A move requires the identified reservation to be seated at the source table named in the URL. The destination must be a different table in the same branch with adequate capacity. The move keeps the reservation ID, slot, orders and payments. PostgreSQL applies the same active-slot exclusion constraint as booking. Current occupancy also blocks moves and walk-ins when a seated party is outside its slot. If staff compete for an overlapping destination, only one move commits. The losing action returns `SLOT_UNAVAILABLE` and its party stays at the source. Move and no-show share a staff-action idempotency key namespace. These staff operations invalidate the reservation and branch reception topics after commit. Moves and no-shows also invalidate the kitchen topic.
+
 An order contains 1–50 distinct menu item IDs with quantities from 1 through 99. Unavailable items or items outside the branch yield `MENU_ITEM_UNAVAILABLE`. Orders can be created while confirmed or seated, before a pending or paid balance attempt exists. The API calculates and snapshots prices. Owners and reception can cancel placed orders. Kitchen can advance released orders from placed to preparing to ready. Reception can mark ready orders served after seating. Staff roles may only advance or cancel orders in their branch.
+
+The item path uses the line’s `menuItemId` as `itemId`. For a released order, kitchen staff and managers can advance a single line from placed to preparing to ready. Repeating its current writable status returns the current order. The first item started sets the order to preparing, and the last item ready sets the order to ready. The existing whole-order PATCH still advances remaining items in bulk. Serving and cancellation preserve the final preparation state of the lines.
+
+The API snapshots each menu item’s configured `prepMinutes` when ordered. Unconfigured menu items use 15 minutes. This estimates the preparation time for the line, including its quantity. `preparationEtaAt` is the latest projected finish among unfinished items, assuming they can prepare in parallel. A placed line projects from the later of release time and server time. A preparing line projects from its recorded start time, with an overdue projection reported as the current server time. Ready lines drop out of the estimate. The ETA is null once all items are ready or the order is served or cancelled. Item changes invalidate the reservation and kitchen topics.
 
 ## Payments
 

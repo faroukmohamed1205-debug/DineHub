@@ -215,3 +215,119 @@ async def test_rsa_identity_sessions_and_revocation(client, monkeypatch):
     assert (await client.delete("/v1/sessions/current", headers=auth)).status_code == 204
     revoked = await client.get("/v1/reservations", headers=auth)
     assert revoked.status_code == 401 and revoked.headers["WWW-Authenticate"] == "Bearer"
+
+
+async def test_concurrent_table_moves_allow_exactly_one(client):
+    staff = [await session(staff=True), await session(staff=True)]
+    source_a, source_b, destination = [str(await app.state.db.fetchval(
+        "INSERT INTO tables(branch_id,label,capacity,mood) VALUES($1,$2,4,'quiet') RETURNING id",
+        UUID(BRANCH), f"Move {uuid4()}",
+    )) for _ in range(3)]
+    bookings = []
+    for token, source in zip(staff, (source_a, source_b)):
+        key = uuid4()
+        body = {"tableId": source, "partySize": 2, "durationMinutes": 30}
+        seated = await client.post("/v1/reservations/walk-in", json=body, headers=headers(token, key))
+        assert seated.status_code == 201, seated.text
+        booking = seated.json()
+        assert (booking["status"], booking["customerPhone"], booking["depositPiastres"]) == ("seated", None, 0)
+        replay = await client.post("/v1/reservations/walk-in", json=body, headers=headers(token, key))
+        assert replay.status_code == 200 and replay.json()["id"] == booking["id"]
+        bookings.append(booking)
+
+    ready = asyncio.Barrier(2)
+    keys = [uuid4(), uuid4()]
+
+    async def move(index):
+        booking = bookings[index]
+        await ready.wait()
+        return await client.post(
+            f"/v1/tables/{booking['tableId']}/move",
+            json={"reservationId": booking["id"], "destinationTableId": destination},
+            headers=headers(staff[index], keys[index]),
+        )
+
+    responses = await asyncio.gather(move(0), move(1))
+    assert sorted(response.status_code for response in responses) == [200, 409], [r.text for r in responses]
+    winner = next(i for i, response in enumerate(responses) if response.status_code == 200)
+    loser = 1 - winner
+    assert responses[loser].json()["error"]["code"] == "SLOT_UNAVAILABLE"
+    moved = responses[winner].json()
+    assert (moved["id"], moved["tableId"], moved["slot"]) == (bookings[winner]["id"], destination, bookings[winner]["slot"])
+
+    rows = await app.state.db.fetch(
+        "SELECT id, table_id FROM reservations WHERE id=ANY($1::uuid[])",
+        [UUID(booking["id"]) for booking in bookings],
+    )
+    assert {str(row["id"]): str(row["table_id"]) for row in rows} == {
+        bookings[winner]["id"]: destination, bookings[loser]["id"]: bookings[loser]["tableId"],
+    }
+    replay = await client.post(
+        f"/v1/tables/{bookings[winner]['tableId']}/move",
+        json={"reservationId": moved["id"], "destinationTableId": destination},
+        headers=headers(staff[winner], keys[winner]),
+    )
+    assert replay.status_code == 200 and replay.json() == moved
+    for booking in bookings:
+        completed = await client.patch(
+            f"/v1/reservations/{booking['id']}", json={"status": "completed"}, headers=headers(staff[0]),
+        )
+        assert completed.status_code == 200, completed.text
+
+
+async def test_order_item_progress_and_eta_then_no_show(client):
+    customer, manager = await session(), await session(staff=True)
+    booking_result = await client.post(
+        "/v1/reservations", json=booking_body(minutes=6), headers=headers(customer, uuid4()),
+    )
+    assert booking_result.status_code == 201, booking_result.text
+    booking = booking_result.json()
+    path = f"/v1/reservations/{booking['id']}"
+    payment = await client.post(
+        path + "/payments", json={"purpose": "deposit", "method": "cash"}, headers=headers(manager, uuid4()),
+    )
+    assert payment.status_code == 201, payment.text
+    fast, slow = [str(await app.state.db.fetchval(
+        """INSERT INTO menu_items(branch_id,name,price_piastres,prep_minutes)
+           VALUES($1,$2,100,$3) RETURNING id""", UUID(BRANCH), f"Prep {minutes}", minutes,
+    )) for minutes in (5, 20)]
+    created = await client.post(
+        path + "/orders", json={"items": [{"menuItemId": item, "quantity": 2} for item in (fast, slow)]},
+        headers=headers(customer, uuid4()),
+    )
+    assert created.status_code == 201, created.text
+    order = created.json()
+    order_path = f"/v1/orders/{order['id']}"
+    assert {item["menuItemId"]: item["prepMinutes"] for item in order["items"]} == {fast: 5, slow: 20}
+    assert timedelta(minutes=19) < datetime.fromisoformat(order["preparationEtaAt"]) - datetime.now(UTC) <= timedelta(minutes=20)
+
+    async def advance(item, status):
+        result = await client.patch(f"{order_path}/items/{item}", json={"status": status}, headers=headers(manager))
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    started = await advance(slow, "preparing")
+    assert {item["menuItemId"]: item["status"] for item in started["items"]} == {fast: "placed", slow: "preparing"}
+    partly_ready = await advance(slow, "ready")
+    assert partly_ready["status"] == "preparing"
+    assert datetime.fromisoformat(partly_ready["preparationEtaAt"]) < datetime.fromisoformat(started["preparationEtaAt"])
+    await advance(fast, "preparing")
+    ready = await advance(fast, "ready")
+    assert ready["status"] == "ready" and ready["preparationEtaAt"] is None
+
+    key = uuid4()
+    early = await client.post(path + "/no-show", headers=headers(manager, key))
+    assert early.status_code == 409 and early.json()["error"]["code"] == "INVALID_STATE"
+    # Set the clock for the reservation check while keeping the actual order and payment history.
+    async with app.state.db.acquire() as db, db.transaction():
+        await db.execute("SET LOCAL session_replication_role = replica")
+        await db.execute(
+            "UPDATE reservations SET slot=tstzrange(now()-interval '1 minute',now()+interval '10 seconds') WHERE id=$1",
+            UUID(booking["id"]),
+        )
+    for _ in range(2):
+        marked = await client.post(path + "/no-show", headers=headers(manager, key))
+        assert marked.status_code == 200 and marked.json()["status"] == "cancelled" and marked.json()["noShow"]
+    assert (await client.get(order_path, headers=headers(customer))).json()["status"] == "cancelled"
+    deposit = await client.get(f"/v1/payments/{payment.json()['id']}", headers=headers(customer))
+    assert deposit.json()["status"] == "refunded"

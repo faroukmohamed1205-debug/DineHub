@@ -1,9 +1,10 @@
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 
 from .core import ContractRoute, Problem, actor, forbidden, invalid, keyed, kitchen_topic, missing, now, page, publish, representation, scope
-from .models import MAX_MONEY, OrderInput, OrderUpdate
+from .models import MAX_MONEY, OrderInput, OrderItemUpdate, OrderUpdate
 from .reservations import reservation, reservation_access
 
 router = APIRouter(prefix="/v1", route_class=ContractRoute)
@@ -13,10 +14,20 @@ ORDER_SQL = "SELECT id,reservation_id,status,total_piastres,release_at,created_a
 async def order_json(db, row):
     result = representation(row)
     lines = await db.fetch(
-        """SELECT menu_item_id,item_name AS name,quantity,unit_price_piastres,line_total_piastres
+        """SELECT menu_item_id,item_name AS name,quantity,unit_price_piastres,line_total_piastres,
+                  status,prep_minutes,prep_started_at
            FROM order_items WHERE order_id=$1 ORDER BY menu_item_id""", row["id"],
     )
-    result["items"] = [representation(line) for line in lines]
+    result["items"] = [representation(line, "prep_started_at") for line in lines]
+    current = now()
+    result["preparationEtaAt"] = None
+    if row["status"] in {"placed", "preparing"}:
+        estimates = [
+            max(current, (line["prep_started_at"] or max(current, row["release_at"]))
+                + timedelta(minutes=line["prep_minutes"]))
+            for line in lines if line["status"] != "ready"
+        ]
+        result["preparationEtaAt"] = max(estimates, default=None)
     return result
 
 
@@ -57,7 +68,7 @@ async def create_order(reservationId: UUID, body: OrderInput, request: Request, 
         ):
             raise Problem("INVALID_STATE", "This reservation cannot accept orders.")
         items = await db.fetch(
-            """SELECT id,name,price_piastres FROM menu_items
+            """SELECT id,name,price_piastres,prep_minutes FROM menu_items
                WHERE id=ANY($1::uuid[]) AND branch_id=$2 AND available ORDER BY id FOR SHARE""",
             list(quantities), booking["branch_id"],
         )
@@ -72,9 +83,9 @@ async def create_order(reservationId: UUID, body: OrderInput, request: Request, 
             reservationId, key, digest, total, booking["start_at"],
         )
         await db.executemany(
-            """INSERT INTO order_items(order_id,menu_item_id,item_name,quantity,unit_price_piastres)
-               VALUES($1,$2,$3,$4,$5)""",
-            [(order_id, item["id"], item["name"], quantities[item["id"]], item["price_piastres"]) for item in items],
+            """INSERT INTO order_items(order_id,menu_item_id,item_name,quantity,unit_price_piastres,prep_minutes)
+               VALUES($1,$2,$3,$4,$5,$6)""",
+            [(order_id, item["id"], item["name"], quantities[item["id"]], item["price_piastres"], item["prep_minutes"]) for item in items],
         )
         row = await order(db, order_id)
         payload = await order_json(db, row)
@@ -146,7 +157,51 @@ async def update_order(orderId: UUID, body: OrderUpdate, request: Request):
             or (target == "served" and booking["status"] != "seated")
         ):
             raise Problem("INVALID_STATE", "The order cannot transition to that status.")
+        if target == "preparing":
+            await db.execute(
+                """UPDATE order_items SET status='preparing',prep_started_at=statement_timestamp()
+                   WHERE order_id=$1 AND status='placed'""", orderId,
+            )
+        if target == "ready":
+            await db.execute("UPDATE order_items SET status='ready' WHERE order_id=$1 AND status<>'ready'", orderId)
         await db.execute("UPDATE orders SET status=$2 WHERE id=$1", orderId, target)
+        payload = await order_json(db, await order(db, orderId))
+    await publish(request.app.state.redis, [f"reservation.{booking['id']}", kitchen_topic(booking)])
+    return payload
+
+
+@router.patch("/orders/{orderId}/items/{itemId}")
+async def update_order_item(orderId: UUID, itemId: UUID, body: OrderItemUpdate, request: Request):
+    async with request.app.state.db.acquire() as db, db.transaction():
+        principal = await actor(request, db)
+        if principal["role"] not in {"kitchen", "manager"}:
+            forbidden()
+        row = await order(db, orderId)
+        booking = await reservation(db, row["reservation_id"], lock=True)
+        row = await order(db, orderId)
+        order_access(principal, booking, row)
+        if row["release_at"] > now():
+            missing()
+        current = await db.fetchval(
+            "SELECT status FROM order_items WHERE order_id=$1 AND menu_item_id=$2", orderId, itemId,
+        )
+        if current is None:
+            missing()
+        target = body.status
+        if current == target:
+            return await order_json(db, row)
+        previous = {"preparing": "placed", "ready": "preparing"}
+        if row["status"] not in {"placed", "preparing"} or current != previous[target]:
+            raise Problem("INVALID_STATE", "The order item cannot transition to that status.")
+        await db.execute(
+            """UPDATE order_items SET status=$3,prep_started_at=COALESCE(prep_started_at,statement_timestamp())
+               WHERE order_id=$1 AND menu_item_id=$2""", orderId, itemId, target,
+        )
+        await db.execute(
+            """UPDATE orders SET status=CASE WHEN EXISTS(
+                   SELECT 1 FROM order_items WHERE order_id=$1 AND status<>'ready'
+               ) THEN 'preparing'::order_status ELSE 'ready'::order_status END WHERE id=$1""", orderId,
+        )
         payload = await order_json(db, await order(db, orderId))
     await publish(request.app.state.redis, [f"reservation.{booking['id']}", kitchen_topic(booking)])
     return payload
