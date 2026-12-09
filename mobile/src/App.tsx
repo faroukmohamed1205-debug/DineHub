@@ -1,0 +1,283 @@
+import { randomUUID } from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { ApiError, Branch, deadline, list, request, Reservation, Restaurant, Session, Table } from './api';
+import { Branches, Detail, Restaurants, Search, Tables } from './Discovery';
+import { Login } from './Login';
+import { Booking, MyReservations, Preorder, useAction } from './Reservations';
+import { Button, colors, Copy, Loading, Row } from './ui';
+
+type DetailScreen = { name: 'detail'; branch: Branch; table: Table; search: Search };
+type Screen =
+  | { name: 'restaurants' | 'reservations' | 'profile' }
+  | { name: 'login'; next?: Screen }
+  | { name: 'branches'; restaurant: Restaurant }
+  | { name: 'tables'; branch: Branch; search?: Search }
+  | DetailScreen
+  | { name: 'booking' | 'menu'; reservation: Reservation };
+
+const storageKey = 'customer-session';
+function useHoldRelease(token: string | undefined, onUnauthorized: () => void) {
+  const [now, setNow] = useState(Date.now);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const pending = useRef(new Map<string, Reservation>());
+  const settled = useRef(new Set<string>());
+  const track = useCallback((reservation: Reservation) => {
+    if (reservation.status === 'pending') {
+      if (!settled.current.has(reservation.id)) pending.current.set(reservation.id, reservation);
+    } else {
+      settled.current.add(reservation.id);
+      pending.current.delete(reservation.id);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!token) {
+      pending.current.clear();
+      settled.current.clear();
+      setErrors({});
+      return;
+    }
+    const controller = new AbortController();
+    const releasing = new Set<string>();
+    const retries = new Map<string, number>();
+    const options = { token, signal: controller.signal };
+    let syncing = false;
+    async function sync() {
+      if (syncing) return;
+      syncing = true;
+      try {
+        const reservations = await list<Reservation>('/v1/reservations?status=pending', options);
+        if (!controller.signal.aborted) reservations.forEach(track);
+      } catch (error) {
+        if (!controller.signal.aborted && error instanceof ApiError && error.code === 'UNAUTHENTICATED') onUnauthorized();
+      } finally {
+        syncing = false;
+      }
+    }
+    async function release(reservation: Reservation) {
+      const path = '/v1/reservations/' + reservation.id;
+      releasing.add(reservation.id);
+      try {
+        const current = await request<Reservation>(path, options);
+        if (controller.signal.aborted) return;
+        track(current.status === 'pending' ? await request<Reservation>(path, {
+          ...options, method: 'PATCH', body: { status: 'cancelled' },
+        }) : current);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.code === 'UNAUTHENTICATED') onUnauthorized();
+        else if (error instanceof ApiError && ['HOLD_EXPIRED', 'NOT_FOUND'].includes(error.code)) pending.current.delete(reservation.id);
+        else {
+          retries.set(reservation.id, Date.now() + 5000);
+          setErrors(current => ({ ...current, [reservation.id]: 'الاتصال مش متاح دلوقتي. هنحاول نسيب الترابيزة تاني.' }));
+        }
+      } finally {
+        releasing.delete(reservation.id);
+      }
+    }
+    function tick() {
+      const time = Date.now();
+      setNow(time);
+      for (const hold of pending.current.values()) {
+        if (deadline(hold) <= time && (retries.get(hold.id) ?? 0) <= time && !releasing.has(hold.id)) {
+          void release(hold);
+        }
+      }
+    }
+    tick();
+    void sync();
+    const clock = setInterval(tick, 1000);
+    const catalog = setInterval(sync, 15000);
+    const foreground = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        tick();
+        void sync();
+      }
+    });
+    return () => {
+      controller.abort();
+      clearInterval(clock);
+      clearInterval(catalog);
+      foreground.remove();
+    };
+  }, [token, onUnauthorized, track]);
+  return { now, track, errors };
+}
+
+export default function App() {
+  return <SafeAreaProvider><CustomerApp /></SafeAreaProvider>;
+}
+function CustomerApp() {
+  const [history, setHistory] = useState<Screen[]>([{ name: 'login' }]);
+  const screen = history[history.length - 1];
+  const [session, setSession] = useState<Session>();
+  const [ready, setReady] = useState(Platform.OS === 'web');
+  const token = session?.sessionToken;
+  const keys = useRef(new Map<string, string>());
+  const clear = useCallback(() => {
+    setSession(undefined);
+    keys.current.clear();
+    setHistory([{ name: 'login' }]);
+    if (Platform.OS !== 'web') void SecureStore.deleteItemAsync(storageKey).catch(() => undefined);
+  }, []);
+  const hold = useHoldRelease(token, clear);
+  const browse = { name: 'restaurants' } as const;
+  const booking = useAction();
+  const logout = useAction();
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let active = true;
+    SecureStore.getItemAsync(storageKey).then(value => {
+      if (!active || !value) return;
+      const saved: Session = JSON.parse(value);
+      if (saved.principal.type === 'customer' && Date.parse(saved.expiresAt) > Date.now()) {
+        setSession(saved);
+        setHistory([{ name: 'restaurants' }]);
+      }
+    }).catch(() => undefined).finally(() => {
+      if (active) setReady(true);
+    });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (session && Date.now() >= Date.parse(session.expiresAt)) clear();
+  }, [session, hold.now, clear]);
+  const back = useCallback(() => {
+    if (history.length < 2) return false;
+    setHistory(screens => screens.slice(0, -1));
+    return true;
+  }, [history.length]);
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', back);
+    return () => subscription.remove();
+  }, [back]);
+
+  function push(next: Screen) {
+    setHistory(screens => [...screens, next]);
+  }
+  function tab(next: Screen) {
+    if (next.name !== 'restaurants' && !session) {
+      push({ name: 'login', next });
+      return;
+    }
+    setHistory([next]);
+  }
+  async function login(value: Session) {
+    if (Platform.OS !== 'web') {
+      await SecureStore.setItemAsync(storageKey, JSON.stringify(value)).catch(() => undefined);
+    }
+    setSession(value);
+    const next = screen.name === 'login' ? screen.next : undefined;
+    setHistory(screens => next && screens.length > 1 ?
+      (screens[screens.length - 2] === next ? screens.slice(0, -1) : [...screens.slice(0, -1), next]) :
+      [{ name: 'restaurants' }]);
+  }
+  function book(detail: DetailScreen) {
+    if (!token) {
+      push({ name: 'login', next: detail });
+      return;
+    }
+    const body = { tableId: detail.table.id, partySize: detail.search.partySize, slot: detail.search.slot };
+    const fingerprint = token + JSON.stringify(body);
+    void booking.run(async () => {
+      const key = keys.current.get(fingerprint) ?? randomUUID();
+      keys.current.set(fingerprint, key);
+      try {
+        const reservation = await request<Reservation>('/v1/reservations', { method: 'POST', token, body, key });
+        keys.current.delete(fingerprint);
+        hold.track(reservation);
+        setHistory(screens => {
+          const last = screens[screens.length - 1];
+          if (last !== detail) return screens;
+          return [...screens.slice(0, -2), { name: 'tables', branch: detail.branch, search: detail.search }, { name: 'booking', reservation }];
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'UNAUTHENTICATED') clear();
+        throw error;
+      }
+    });
+  }
+  function signOut() {
+    void logout.run(async () => {
+      try {
+        await request('/v1/sessions/current', { method: 'DELETE', token });
+      } catch (error) {
+        if (!(error instanceof ApiError && error.code === 'UNAUTHENTICATED')) throw error;
+      }
+      clear();
+    });
+  }
+
+  let content;
+  if (!ready) content = <Loading />;
+  else switch (screen.name) {
+    case 'login':
+      content = <Login onLogin={login} onBrowse={history.length === 1 ? () => tab(browse) : undefined} />;
+      break;
+    case 'restaurants':
+      content = <Restaurants choose={restaurant => push({ name: 'branches', restaurant })} />;
+      break;
+    case 'branches':
+      content = <Branches restaurant={screen.restaurant} choose={branch => push({ name: 'tables', branch })} />;
+      break;
+    case 'tables':
+      content = <Tables branch={screen.branch} initial={screen.search}
+        choose={(table, search) => setHistory(screens => [...screens.slice(0, -1), { ...screen, search },
+          { name: 'detail', branch: screen.branch, table, search }])} />;
+      break;
+    case 'detail':
+      content = <Detail {...screen} book={() => book(screen)} waiting={booking.busy} error={booking.error} />;
+      break;
+    case 'reservations':
+      content = token && <MyReservations token={token} choose={reservation => push({ name: 'booking', reservation })} />;
+      break;
+    case 'booking':
+      content = token && <Booking key={screen.reservation.id} initial={screen.reservation} token={token}
+        now={hold.now} track={hold.track} releaseError={hold.errors[screen.reservation.id]}
+        menu={reservation => push({ name: 'menu', reservation })} />;
+      break;
+    case 'menu':
+      content = token && <Preorder reservation={screen.reservation} token={token} />;
+      break;
+    case 'profile':
+      content = <>
+        <Copy tone="title">حسابي</Copy>
+        <Copy tone="muted">رقم الموبايل المسجّل</Copy>
+        {session?.principal.type === 'customer' && <Copy>{'\u2066' + session.principal.phone + '\u2069'}</Copy>}
+        {logout.error && <Copy tone="error">{logout.error}</Copy>}
+        <Button label="تسجيل الخروج" onPress={signOut} disabled={logout.busy} />
+      </>;
+      break;
+  }
+  const inCatalog = ['restaurants', 'branches', 'tables', 'detail'].includes(screen.name);
+  const inReservations = ['reservations', 'booking', 'menu'].includes(screen.name);
+  return <SafeAreaView style={styles.root}>
+    <View style={styles.frame}>
+      <View style={styles.header}>
+        <Copy tone="brand">داين هب</Copy>
+        {history.length > 1 && <Button label="رجوع" onPress={back} secondary />}
+      </View>
+      <ScrollView key={screen.name} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {content}
+      </ScrollView>
+      {ready && screen.name !== 'login' && <View style={styles.footer}>
+        <Row>
+          <Button label="المطاعم" selected={inCatalog} secondary onPress={() => tab(browse)} />
+          <Button label="حجوزاتي" selected={inReservations} secondary onPress={() => tab({ name: 'reservations' })} />
+          <Button label="حسابي" selected={screen.name === 'profile'} secondary onPress={() => tab({ name: 'profile' })} />
+        </Row>
+      </View>}
+    </View>
+  </SafeAreaView>;
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background, direction: 'rtl' },
+  frame: { flex: 1, width: '100%', maxWidth: 620, alignSelf: 'center', direction: 'rtl' },
+  header: { minHeight: 64, paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: 1, borderColor: colors.border },
+  content: { padding: 20, gap: 14 },
+  footer: { borderTopWidth: 1, borderColor: colors.border, padding: 12, alignItems: 'center', backgroundColor: colors.white },
+});
