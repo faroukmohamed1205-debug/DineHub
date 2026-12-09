@@ -39,3 +39,37 @@ The provider must issue the RS256 ID token configured for the deployed API, with
 The countdown uses the earlier of the API's `expiresAt` and ten minutes after its `createdAt`. At zero, the app blocks checkout, re-reads the reservation and requests cancellation if the API still reports it as pending. It retries temporary failures and checks holds when the app returns to the foreground. The current contract allows a concurrent wallet confirmation between that read and the cancellation, so the server decides the final state. At exactly ten minutes, release depends on the app being able to reach the API. If the app is closed, suspended or offline, the API's own expiry still applies.
 
 Displayed menu prices, deposits and order totals come from API responses. The app formats API piastres for display and submits selections and quantities. Availability is advisory until the API accepts the hold.
+
+## Android APK release
+
+Use Node.js 22 and an Expo account with access to the EAS project. From the repository root:
+
+```bash
+cd mobile
+npm ci
+npx eas-cli@latest login
+npx eas-cli@latest init
+```
+
+Link the intended project when prompted. In that EAS project's **production** environment, configure `EXPO_PUBLIC_API_ORIGIN` to the HTTPS origin without `/v1`. To enable sign-in, also set `EXPO_PUBLIC_OIDC_CLIENT_ID`, `EXPO_PUBLIC_OIDC_AUTHORIZATION_URL` and `EXPO_PUBLIC_OIDC_TOKEN_URL` to the public OIDC client settings. These values are embedded in the APK.
+
+```bash
+npx eas-cli@latest build --platform android --profile production-apk
+```
+
+Use the project's existing Android signing credentials or let EAS generate a keystore for the first build. Share the completed APK download link privately with Farouk. On Android, open the downloaded APK and allow installation from that source if prompted.
+
+### Build locally without EAS
+
+Install Node.js 22, JDK 17 and the Android SDK. Set `ANDROID_HOME` and create `mobile/.env` from `.env.example` with the public deployment values listed above. From `mobile/`:
+
+```bash
+npm ci
+npx expo prebuild --platform android
+cd android
+./gradlew assembleRelease
+```
+
+The default output is `android/app/build/outputs/apk/release/app-release.apk` relative to `mobile/`. The generated Gradle project normally uses debug signing for its release build. For ongoing distribution, configure release signing with a private keystore kept outside the repository. Android updates require the same signing key as the installed APK.
+
+This path requires no EAS account. A fully offline build requires the npm, Gradle and Android SDK dependencies to be installed or cached first. With those caches populated, pass `--offline` to Gradle. The installed app still needs network access to reach DineHub.

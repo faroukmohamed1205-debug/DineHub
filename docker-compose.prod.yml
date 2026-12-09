@@ -1,0 +1,84 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dinehub
+      POSTGRES_USER: dinehub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "dinehub", "-d", "dinehub"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      FORWARDED_ALLOW_IPS: "*"
+      PGHOST: postgres
+      PGUSER: dinehub
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      PGDATABASE: dinehub
+      REDIS_URL: redis://redis:6379/0
+      IDENTITY_ISSUER: ${IDENTITY_ISSUER:-}
+      IDENTITY_AUDIENCE: ${IDENTITY_AUDIENCE:-}
+      IDENTITY_JWKS_URL: ${IDENTITY_JWKS_URL:-}
+      WALLET_WEBHOOK_SECRET: ${WALLET_WEBHOOK_SECRET:-}
+      WALLET_ADAPTER_URL: ${WALLET_ADAPTER_URL:-}
+      WALLET_ADAPTER_TOKEN: ${WALLET_ADAPTER_TOKEN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:3000/health', timeout=5).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+  web:
+    build:
+      context: ./web
+      dockerfile: ../deploy/Web.Dockerfile
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/').then(response => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      DINEHUB_DOMAIN: ${DINEHUB_DOMAIN:?Set DINEHUB_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+volumes:
+  postgres:
+  redis:
+  caddy_data:
+  caddy_config:
