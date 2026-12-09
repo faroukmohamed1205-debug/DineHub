@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException
+from starlette.responses import JSONResponse
 
 from . import orders, payments, reservations, websocket
 from .core import Problem, error_response, log
@@ -43,6 +44,17 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, redirect_slashes=False, docs_url=None, redoc_url=None, openapi_url=None)
 for router in (reservations.router, orders.router, payments.router, websocket.router):
     app.include_router(router)
+
+
+@app.get("/health")
+async def health():
+    try:
+        async with asyncio.timeout(4):
+            await app.state.db.fetchval("SELECT 1")
+            await app.state.redis.ping()
+    except (asyncpg.PostgresError, RedisError, OSError, TimeoutError):
+        return JSONResponse({"status": "unavailable"}, status_code=503)
+    return {"status": "ok"}
 
 
 @app.exception_handler(Problem)
