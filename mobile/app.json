@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "داين هب",
+    "slug": "dinehub-mobile",
+    "scheme": "dinehub",
+    "version": "1.0.0",
+    "userInterfaceStyle": "light",
+    "ios": { "bundleIdentifier": "com.dinehub.mobile", "supportsTablet": true },
+    "android": { "package": "com.dinehub.mobile" },
+    "extra": { "supportsRTL": true, "forcesRTL": true },
+    "plugins": ["expo-localization", "expo-secure-store"]
+  }
+}
