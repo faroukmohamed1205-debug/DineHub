@@ -1,0 +1,67 @@
+import { NextRequest } from "next/server";
+import type { Order, Page } from "../../../../lib/api";
+
+const uuid = "[0-9a-fA-F-]{36}";
+const routes: Record<string, RegExp[]> = {
+  GET: [
+    /^restaurants$/,
+    new RegExp(`^restaurants/${uuid}/branches$`),
+    new RegExp(`^branches/${uuid}/(availability|kitchen/orders)$`),
+    /^reservations$/,
+    new RegExp(`^reservations/${uuid}/orders$`),
+    new RegExp(`^orders/${uuid}$`),
+  ],
+  POST: [/^sessions$/, new RegExp(`^reservations/${uuid}/payments$`)],
+  PATCH: [new RegExp(`^(reservations|orders)/${uuid}$`)],
+  DELETE: [/^sessions\/current$/],
+};
+
+function projectOrder(order: Order): Order {
+  return {
+    id: order.id,
+    reservationId: order.reservationId,
+    status: order.status,
+    releaseAt: order.releaseAt,
+    items: order.items.map(({ menuItemId, name, quantity }) => ({ menuItemId, name, quantity })),
+  };
+}
+
+async function forward(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const path = (await params).path.join("/");
+  if (!routes[request.method]?.some(route => route.test(path))) {
+    return Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
+  }
+  const headers = new Headers();
+  for (const name of ["authorization", "content-type", "idempotency-key"]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  const upstream = new URL(`/v1/${path}`, process.env.DINEHUB_API_ORIGIN ?? "http://127.0.0.1:3000");
+  upstream.search = request.nextUrl.search;
+  const responseHeaders = { "Cache-Control": "no-store" };
+  try {
+    const response = await fetch(upstream, {
+      method: request.method,
+      headers,
+      body: request.body ? await request.text() : undefined,
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
+    });
+    if (response.status === 204) return new Response(null, { status: 204, headers: responseHeaders });
+    const data = await response.json();
+    const orders = path.startsWith("orders/") || path.endsWith("/orders");
+    let payload = data;
+    if (!response.ok) payload = { error: { code: data.error?.code } };
+    else if (orders) {
+      payload = Array.isArray(data.items) && "nextCursor" in data
+        ? { items: (data as Page<Order>).items.map(projectOrder), nextCursor: data.nextCursor }
+        : projectOrder(data);
+    }
+    return Response.json(payload, { status: response.status, headers: responseHeaders });
+  } catch {
+    return Response.json({ error: { code: "SERVICE_UNAVAILABLE" } }, { status: 503, headers: responseHeaders });
+  }
+}
+
+export { forward as GET, forward as POST, forward as PATCH, forward as DELETE };

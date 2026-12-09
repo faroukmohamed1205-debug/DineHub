@@ -1,0 +1,146 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { all, api, ApiError, describe, type Branch, type Order, type OrderStatus, type Session } from "../lib/api";
+import { Connection, useLive } from "../lib/live";
+
+const statuses = {
+  placed: { label: "جديد", colors: "bg-blue-100 text-blue-900" },
+  preparing: { label: "قيد التحضير", colors: "bg-amber-100 text-amber-900" },
+  ready: { label: "جاهز", colors: "bg-emerald-100 text-emerald-900" },
+  served: { label: "تم التقديم", colors: "bg-violet-100 text-violet-900" },
+  cancelled: { label: "ملغى", colors: "bg-stone-100 text-stone-900" },
+};
+
+function sound(context: AudioContext) {
+  const now = context.currentTime;
+  for (const [index, pitch] of [660, 880].entries()) {
+    const start = now + index * 0.15;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.frequency.value = pitch;
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.16, start + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.2);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start(start);
+    oscillator.stop(start + 0.21);
+  }
+}
+
+export function Kitchen({ session, branch, onExpired }: { session: Session; branch: Branch; onExpired: () => void }) {
+  const token = session.sessionToken;
+  const topics = useMemo(() => [`branch.${branch.id}.kitchen`], [branch.id]);
+  const previous = useRef<{ active: Order[]; served: Order[] }>({ active: [], served: [] });
+  const load = useCallback(async (signal: AbortSignal) => {
+    const active = await all<Order>(`branches/${branch.id}/kitchen/orders`, token, signal);
+    const ids = new Set(active.map(order => order.id));
+    const gone = previous.current.active.filter(order => !ids.has(order.id));
+    const resolved = await Promise.allSettled(gone.map(order => api<Order>(`orders/${order.id}`, { token, signal })));
+    signal.throwIfAborted();
+    const served = resolved.flatMap(result =>
+      result.status === "fulfilled" && result.value.status === "served" ? [result.value] : [],
+    );
+    previous.current = { active, served: [...served, ...previous.current.served].slice(0, 20) };
+    return previous.current;
+  }, [branch.id, token]);
+  const { snapshot, connection, error, refresh } = useLive(session, topics, load, onExpired);
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState("");
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const audio = useRef<AudioContext | null>(null);
+  const seen = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    const ids = snapshot.active.map(order => order.id);
+    if (seen.current && ids.some(id => !seen.current?.has(id)) && soundEnabled && audio.current?.state === "running") {
+      sound(audio.current);
+    }
+    seen.current ??= new Set();
+    for (const id of ids) seen.current.add(id);
+  }, [snapshot, soundEnabled]);
+
+  useEffect(() => () => {
+    if (audio.current) void audio.current.close();
+    audio.current = null;
+  }, []);
+
+  async function toggleSound() {
+    setFeedback("");
+    if (soundEnabled) {
+      setSoundEnabled(false);
+      return;
+    }
+    try {
+      audio.current ??= new AudioContext();
+      await audio.current.resume();
+      sound(audio.current);
+      setSoundEnabled(true);
+    } catch {
+      setFeedback("تعذّر تفعيل صوت التنبيه في هذا المتصفح.");
+    }
+  }
+
+  async function advance(orderId: string, status: OrderStatus) {
+    if (busy || connection !== "online") return;
+    setBusy(orderId);
+    setFeedback("");
+    try {
+      await api(`orders/${orderId}`, { token, method: "PATCH", body: { status } });
+      refresh();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "UNAUTHENTICATED") onExpired();
+      else setFeedback(describe(error));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const time = new Intl.DateTimeFormat("ar-EG", { timeZone: branch.timeZone, hour: "numeric", minute: "2-digit" });
+  const orders = [...snapshot?.active ?? [], ...snapshot?.served ?? []];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div><h1 className="text-3xl font-bold sm:text-4xl">شاشة المطبخ</h1>
+          <div className="mt-2"><Connection state={connection} /></div>
+        </div>
+        <button className="secondary" aria-pressed={soundEnabled} onClick={() => void toggleSound()}>
+          {soundEnabled ? "كتم التنبيه" : "تفعيل التنبيه الصوتي"}
+        </button>
+      </div>
+      {error && <p className="notice" role="alert">{error} <button className="underline" onClick={refresh}>إعادة التحميل</button></p>}
+      {feedback && <p className="notice" role="status">{feedback}</p>}
+      <p className="text-sm text-muted">الحالة المعروضة للأصناف هي حالة الطلب. وقت الجاهزية المتوقع غير متاح عبر الخدمة الحالية.</p>
+      {!orders.length && <div className="panel py-12 text-center text-muted">{snapshot ? "لا توجد طلبات نشطة." : "جارٍ تحميل الطلبات…"}</div>}
+      <section aria-label="طلبات المطبخ" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {orders.map(order => {
+          const next = order.status === "placed" ? "preparing" : order.status === "preparing" ? "ready" :
+            order.status === "ready" && session.principal.role === "manager" ? "served" : null;
+          return (
+            <article key={order.id} className="panel flex flex-col gap-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div><h2 className="text-lg font-bold">طلب <bdi>{order.id.slice(0, 8).toUpperCase()}</bdi></h2>
+                  <p className="mt-1 text-sm text-muted">وقت الإرسال للمطبخ {time.format(new Date(order.releaseAt))}</p>
+                </div>
+                <span className={`rounded-full px-3 py-1 text-xs font-bold ${statuses[order.status].colors}`}>{statuses[order.status].label}</span>
+              </div>
+              <ul className="divide-y divide-line border-y border-line">
+                {order.items.map(item => (
+                  <li key={item.menuItemId} className="flex items-center justify-between gap-2 py-3">
+                    <span className="font-bold">{item.quantity.toLocaleString("ar-EG")} × <bdi>{item.name}</bdi></span>
+                    <span className="text-xs text-muted">{statuses[order.status].label}</span>
+                  </li>
+                ))}
+              </ul>
+              {next && <button className="action mt-auto" disabled={!!busy || connection !== "online"} onClick={() => void advance(order.id, next)}>
+                {{ preparing: "بدء التحضير", ready: "الطلب جاهز", served: "تسجيل التقديم" }[next]}
+              </button>}
+            </article>
+          );
+        })}
+      </section>
+    </div>
+  );
+}

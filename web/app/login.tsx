@@ -1,0 +1,107 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import { all, api, describe, type Branch, type Restaurant, type Session } from "../lib/api";
+
+export function Login({ onLogin, notice }: { onLogin: (session: Session, branch: Branch) => void; notice: string }) {
+  const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
+  const [restaurant, setRestaurant] = useState("");
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchId, setBranchId] = useState("");
+  const [catalogError, setCatalogError] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    all<Restaurant>("restaurants", undefined, controller.signal).then(rows => {
+      setRestaurants(rows);
+      setRestaurant(previous => previous || rows[0]?.id || "");
+      setCatalogError(rows.length ? "" : "لا توجد مطاعم متاحة.");
+    }).catch(error => {
+      if (!controller.signal.aborted) setCatalogError(describe(error));
+    });
+    return () => controller.abort();
+  }, [retry]);
+
+  useEffect(() => {
+    if (!restaurant) return;
+    const controller = new AbortController();
+    all<Branch>(`restaurants/${restaurant}/branches`, undefined, controller.signal).then(rows => {
+      setBranches(rows);
+      setBranchId(rows[0]?.id ?? "");
+      setCatalogError(rows.length ? "" : "لا توجد فروع لهذا المطعم.");
+    }).catch(error => {
+      if (!controller.signal.aborted) setCatalogError(describe(error));
+    });
+    return () => controller.abort();
+  }, [restaurant, retry]);
+
+  async function login(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const branch = branches.find(row => row.id === branchId);
+    if (!branch || busy) return;
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      const session = await api<Session>("sessions", {
+        method: "POST",
+        body: { branchId, identityToken: String(form.get("identity")).trim() },
+      });
+      if (session.principal.type !== "staff" || session.principal.branchId !== branch.id ||
+          !["manager", "reception", "kitchen"].includes(session.principal.role)) {
+        setError("يلزم استخدام حساب موظف مخوّل لهذا الفرع.");
+        return;
+      }
+      onLogin(session, branch);
+    } catch (error) {
+      setError(describe(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto flex min-h-screen max-w-5xl items-center px-5 py-10">
+      <div className="grid w-full overflow-hidden rounded-3xl border border-line bg-white shadow-lg md:grid-cols-2">
+        <section className="flex flex-col justify-between gap-12 bg-ink p-9 text-white md:p-12">
+          <div className="text-lg font-bold">داين هب</div>
+          <div>
+            <p className="mb-4 text-sm font-bold text-emerald-200">تشغيل المطعم</p>
+            <h1 className="text-4xl font-bold leading-tight">الاستقبال والمطبخ</h1>
+            <p className="mt-5 max-w-xs leading-loose text-emerald-100">تابع الحجوزات والطاولات وطلبات المطبخ لحظة بلحظة.</p>
+          </div>
+        </section>
+        <form onSubmit={login} className="space-y-5 p-8 md:p-12">
+          <h2 className="text-2xl font-bold">دخول الموظفين</h2>
+          {notice && <p role="status" className="notice">{notice}</p>}
+          {catalogError && <div className="notice" role="status">{catalogError} <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>إعادة المحاولة</button></div>}
+          {error && <p role="alert" className="notice">{error}</p>}
+          <label className="block space-y-2 text-sm font-bold">المطعم
+            <select className="field mt-2" value={restaurant} disabled={busy || !restaurants.length} onChange={event => {
+              setBranches([]);
+              setBranchId("");
+              setRestaurant(event.target.value);
+            }}>
+              {!restaurants.length && <option value="">اختيار المطعم</option>}
+              {restaurants.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+            </select>
+          </label>
+          <label className="block space-y-2 text-sm font-bold">الفرع
+            <select className="field mt-2" value={branchId} disabled={busy || !branches.length} onChange={event => setBranchId(event.target.value)}>
+              {!branches.length && <option value="">اختيار الفرع</option>}
+              {branches.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+            </select>
+          </label>
+          <label className="block space-y-2 text-sm font-bold">رمز هوية الموظف
+            <input className="field mt-2" name="identity" type="password" dir="ltr" autoComplete="off" spellCheck={false} required disabled={busy} />
+          </label>
+          <p className="text-sm text-muted">استخدم الرمز الصادر من مزوّد الهوية المعتمد لمطعمك.</p>
+          <button className="action w-full" disabled={!branchId || busy}>{busy ? "جارٍ تسجيل الدخول…" : "تسجيل الدخول"}</button>
+        </form>
+      </div>
+    </main>
+  );
+}
