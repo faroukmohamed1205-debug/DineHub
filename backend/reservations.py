@@ -1,5 +1,5 @@
-import json
 import secrets
+from contextlib import AsyncExitStack
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -8,10 +8,10 @@ from fastapi import APIRouter, Request, Response
 
 from .core import (
     ContractRoute, Problem, actor, check_interval, forbidden, invalid, keyed, missing, now,
-    acquire_table_lock, page, publish, release_lock, representation, reservation_topics, scope,
+    acquire_table_lock, kitchen_topic, page, publish, release_lock, representation, reservation_topics, scope,
     token_hash, unauthorized, verify_identity,
 )
-from .models import PHONE, Booking, Mood, ReservationStatus, ReservationUpdate, SessionProof, Timestamp
+from .models import PHONE, Booking, Mood, ReservationStatus, ReservationUpdate, SessionProof, TableMove, Timestamp, WalkIn
 
 router = APIRouter(prefix="/v1", route_class=ContractRoute)
 RESERVATIONS = """
@@ -19,7 +19,7 @@ SELECT r.id, t.branch_id, r.table_id, r.customer_phone, r.party_size,
        lower(r.slot) AS start_at, upper(r.slot) AS end_at,
        CASE WHEN r.status='pending' AND r.expires_at <= clock_timestamp()
             THEN 'expired' ELSE r.status::text END AS status,
-       r.deposit_piastres, r.expires_at, r.created_at
+       r.deposit_piastres, r.expires_at, r.created_at, r.no_show
 FROM reservations r JOIN tables t ON t.id=r.table_id
 """
 ACTIVE = "r.status IN ('pending','confirmed','seated')"
@@ -75,7 +75,7 @@ async def expire(db, *, phone=None, table=None, slot=None):
         WITH due AS (
             SELECT id FROM reservations
             WHERE status='pending' AND expires_at <= clock_timestamp()
-              AND ($1::text IS NULL OR customer_phone=$1
+              AND (($1::text IS NULL AND $2::uuid IS NULL) OR customer_phone=$1
                    OR (table_id=$2 AND slot && $3::tstzrange))
             ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED
         )
@@ -320,4 +320,127 @@ async def update_reservation(reservationId: UUID, body: ReservationUpdate, reque
     await publish(redis, [f"branch.{row['branch_id']}.kitchen"])
     if unsettled:
         raise Problem("BALANCE_DUE", "The credit refund remains unsettled.")
+    return reservation_json(row)
+
+
+async def lock_staff_tables(db, redis, locks, principal, *ids):
+    owner = uuid4()
+    for table_id in sorted(ids):
+        gate = f"dinehub:table-lock:{table_id}"
+        await acquire_table_lock(redis, gate, owner)
+        locks.push_async_callback(release_lock, redis, gate, owner)
+    tables = await db.fetch(
+        "SELECT id,capacity FROM tables WHERE id=ANY($1::uuid[]) AND branch_id=$2 ORDER BY id FOR UPDATE",
+        ids, principal["branch_id"],
+    )
+    if len(tables) != len(ids):
+        missing()
+    return {table["id"]: table["capacity"] for table in tables}
+
+
+async def require_seating_slot(db, table_id, party_size, capacity, slot):
+    if party_size > capacity:
+        invalid("Party size exceeds the table capacity.")
+    # The exclusion constraint covers overlapping slots. Also check physical
+    # occupancy and any booking covering now when the party is outside its slot.
+    if await db.fetchval(
+        f"""SELECT EXISTS(SELECT 1 FROM reservations r WHERE r.table_id=$1 AND {ACTIVE}
+            AND (r.status <> 'pending' OR r.expires_at > statement_timestamp())
+            AND NOT (r.slot && $2::tstzrange)
+            AND (r.status='seated' OR r.slot @> statement_timestamp()))""", table_id, slot,
+    ):
+        raise Problem("SLOT_UNAVAILABLE", "The table is occupied or currently reserved.")
+    return await expire(db, table=table_id, slot=slot)
+
+
+@router.post("/reservations/walk-in", status_code=201)
+async def walk_in(body: WalkIn, request: Request, response: Response):
+    redis = request.app.state.redis
+    try:
+        async with request.app.state.db.acquire() as db, AsyncExitStack() as locks, db.transaction():
+            principal = await actor(request, db)
+            require_reception(principal)
+            key, digest, existing = await keyed(db, request, principal, "reservations", body.model_dump())
+            if existing:
+                response.status_code = 200
+                return reservation_json(await reservation(db, existing))
+            capacities = await lock_staff_tables(db, redis, locks, principal, body.tableId)
+            start = now()
+            slot = asyncpg.Range(start, start + timedelta(minutes=body.durationMinutes))
+            expired = await require_seating_slot(db, body.tableId, body.partySize, capacities[body.tableId], slot)
+            reservation_id = await db.fetchval(
+                """INSERT INTO reservations(table_id,party_size,slot,status,idempotency_key,request_hash,deposit_piastres)
+                   VALUES($1,$2,$3,'seated',$4,$5,0) RETURNING id""",
+                body.tableId, body.partySize, slot, key, digest,
+            )
+            row = await reservation(db, reservation_id)
+    except (asyncpg.ExclusionViolationError, asyncpg.UniqueViolationError) as exc:
+        if exc.constraint_name not in {"reservations_no_overlap", "reservations_unique_table_slot"}:
+            raise
+        raise Problem("SLOT_UNAVAILABLE", "The table is unavailable for this slot.") from exc
+    await changed_reservations(redis, [*expired, row])
+    return reservation_json(row)
+
+
+@router.post("/reservations/{reservationId}/no-show")
+async def no_show(reservationId: UUID, request: Request):
+    from .payments import cancel_payments
+
+    async with request.app.state.db.acquire() as db, db.transaction():
+        principal = await actor(request, db)
+        require_reception(principal)
+        key, digest, existing = await keyed(db, request, principal, "reservation_staff_actions", None)
+        row = await reservation(db, existing or reservationId, lock=not existing)
+        reservation_access(principal, row)
+        if existing:
+            return reservation_json(row)
+        if not row["no_show"]:
+            if row["status"] != "confirmed" or row["start_at"] > now():
+                raise Problem("INVALID_STATE", "Only a confirmed reservation whose slot has started can be marked no-show.")
+            await db.execute(
+                """UPDATE orders SET status='cancelled' WHERE reservation_id=$1
+                   AND status IN ('placed','preparing','ready')""", reservationId,
+            )
+            await cancel_payments(db, reservationId)
+            await db.execute("UPDATE reservations SET status='cancelled',no_show=true WHERE id=$1", reservationId)
+            row = await reservation(db, reservationId)
+        await db.execute("INSERT INTO reservation_staff_actions VALUES($1,$2,$3)", reservationId, key, digest)
+    redis = request.app.state.redis
+    await changed_reservations(redis, [row])
+    await publish(redis, [kitchen_topic(row)])
+    return reservation_json(row)
+
+
+@router.post("/tables/{tableId}/move")
+async def move_party(tableId: UUID, body: TableMove, request: Request):
+    redis = request.app.state.redis
+    try:
+        async with request.app.state.db.acquire() as db, AsyncExitStack() as locks, db.transaction():
+            principal = await actor(request, db)
+            require_reception(principal)
+            key, digest, existing = await keyed(db, request, principal, "reservation_staff_actions", body.model_dump())
+            if existing:
+                row = await reservation(db, existing)
+                reservation_access(principal, row)
+                return reservation_json(row)
+            if tableId == body.destinationTableId:
+                invalid("Choose a different destination table.")
+            row = await reservation(db, body.reservationId, lock=True)
+            reservation_access(principal, row)
+            if row["table_id"] != tableId or row["status"] != "seated":
+                raise Problem("INVALID_STATE", "The party must be seated at the source table.")
+            capacities = await lock_staff_tables(db, redis, locks, principal, tableId, body.destinationTableId)
+            slot = asyncpg.Range(row["start_at"], row["end_at"])
+            expired = await require_seating_slot(
+                db, body.destinationTableId, row["party_size"], capacities[body.destinationTableId], slot,
+            )
+            await db.execute("UPDATE reservations SET table_id=$2 WHERE id=$1", body.reservationId, body.destinationTableId)
+            await db.execute("INSERT INTO reservation_staff_actions VALUES($1,$2,$3)", body.reservationId, key, digest)
+            row = await reservation(db, body.reservationId)
+    except (asyncpg.ExclusionViolationError, asyncpg.UniqueViolationError) as exc:
+        if exc.constraint_name not in {"reservations_no_overlap", "reservations_unique_table_slot"}:
+            raise
+        raise Problem("SLOT_UNAVAILABLE", "The table is unavailable for this slot.") from exc
+    await changed_reservations(redis, [*expired, row])
+    await publish(redis, [kitchen_topic(row)])
     return reservation_json(row)

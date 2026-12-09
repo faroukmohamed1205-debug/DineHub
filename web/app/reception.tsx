@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 import { all, api, ApiError, describe, money, type Branch, type Reservation, type Session, type Table } from "../lib/api";
 import { Connection, useLive } from "../lib/live";
 
@@ -43,12 +43,16 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
   const [busy, setBusy] = useState("");
   const [feedback, setFeedback] = useState("");
   const [selectedTable, setSelectedTable] = useState("");
+  const [showWalkIn, setShowWalkIn] = useState(false);
+  const [moveSource, setMoveSource] = useState("");
+  const [dragSource, setDragSource] = useState("");
+  const actionKeys = useRef(new Map<string, string>());
   const paymentKeys = useRef(new Map<string, string>());
 
   // The availability endpoint supplies labels only for tables it returns.
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: branch.timeZone, dateStyle: "short" });
   const now = new Date();
-  const today = snapshot?.reservations.filter(row => day.format(new Date(row.slot.startAt)) === day.format(now)) ?? [];
+  const today = snapshot?.reservations.filter(row => row.status === "seated" || day.format(new Date(row.slot.startAt)) === day.format(now)) ?? [];
   const time = new Intl.DateTimeFormat("ar-EG", { timeZone: branch.timeZone, hour: "numeric", minute: "2-digit" });
   const catalog = snapshot?.catalog;
   const tables = new Map<string, keyof typeof tableStates>();
@@ -67,10 +71,26 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
     }
   }
 
-  async function mutate(row: Reservation, action: "confirm" | "cancelled" | "seated") {
+  async function postAction(path: string, body?: object) {
+    const signature = JSON.stringify([path, body]);
+    const key = actionKeys.current.get(signature) ?? crypto.randomUUID();
+    actionKeys.current.set(signature, key);
+    try {
+      await api(path, { method: "POST", token, key, body });
+      actionKeys.current.delete(signature);
+    } catch (error) {
+      if (error instanceof ApiError && !["INTERNAL_ERROR", "SERVICE_UNAVAILABLE"].includes(error.code)) {
+        actionKeys.current.delete(signature);
+      }
+      throw error;
+    }
+  }
+
+  async function mutate(row: Reservation, action: "confirm" | "cancelled" | "seated" | "no-show" | "completed") {
     if (busy || connection !== "online") return;
     if (action === "confirm" && !window.confirm(`هل استلمت العربون نقدًا بقيمة ${money(row.depositPiastres)}؟`)) return;
     if (action === "cancelled" && !window.confirm("هل تريد إلغاء هذا الحجز؟")) return;
+    if (action === "no-show" && !window.confirm("هل تريد تسجيل عدم حضور هذه المجموعة؟")) return;
     setBusy(row.id);
     setFeedback("");
     try {
@@ -80,6 +100,8 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
         await api(`reservations/${row.id}/payments`, {
           method: "POST", token, key, body: { purpose: "deposit", method: "cash" },
         });
+      } else if (action === "no-show") {
+        await postAction(`reservations/${row.id}/no-show`);
       } else {
         await api(`reservations/${row.id}`, { method: "PATCH", token, body: { status: action } });
       }
@@ -96,6 +118,47 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
   const tableName = (id: string) => catalog?.get(id)?.label ?? id.slice(0, 8).toUpperCase();
   const canAct = connection === "online" && !busy;
 
+  const available = [...tables].filter(([, state]) => state === "available").map(([id]) => id);
+  const movable = snapshot?.reservations.filter(row => row.status === "seated") ?? [];
+  const partyAt = (table: string) => movable.find(row => row.tableId === table);
+
+  async function runSeatingAction(path: string, body: object) {
+    setBusy(path);
+    setFeedback("");
+    try {
+      await postAction(path, body);
+      setSelectedTable("");
+      setFeedback("تم تنفيذ الإجراء.");
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "UNAUTHENTICATED") onExpired();
+      else setFeedback(describe(error));
+      return false;
+    } finally {
+      refresh();
+      setBusy("");
+    }
+  }
+
+  async function walkIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canAct) return;
+    const data = new FormData(event.currentTarget);
+    if (await runSeatingAction("reservations/walk-in", {
+      tableId: String(data.get("tableId")),
+      partySize: Number(data.get("partySize")),
+      durationMinutes: Number(data.get("durationMinutes")),
+    })) setShowWalkIn(false);
+  }
+
+  async function move(tableId: string, destinationTableId: string) {
+    const party = partyAt(tableId);
+    if (!canAct || !party || !available.includes(destinationTableId)) return;
+    if (await runSeatingAction(`tables/${tableId}/move`, {
+      reservationId: party.id, destinationTableId,
+    })) setMoveSource("");
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -105,15 +168,49 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
         <Connection state={connection} />
       </div>
       {error && <p className="notice" role="alert">{error} <button className="underline" onClick={refresh}>إعادة التحميل</button></p>}
+      {feedback && <p className="notice" role="status">{feedback}</p>}
       <section className="panel">
-        <h2 className="text-xl font-bold">خريطة الطاولات</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-bold">خريطة الطاولات</h2>
+          <button className="action" disabled={!canAct || !available.length} aria-expanded={showWalkIn}
+            onClick={() => setShowWalkIn(!showWalkIn)}>جلوس دون حجز</button>
+        </div>
+        {showWalkIn && <form className="my-4 flex flex-wrap items-end gap-3" onSubmit={walkIn}>
+          <label className="grid gap-1">الطاولة
+            <select className="secondary" name="tableId" required defaultValue={available.includes(selectedTable) ? selectedTable : ""}>
+              <option value="" disabled>اختر طاولة</option>
+              {available.map(id => <option key={id} value={id}>{tableName(id)}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1">عدد الضيوف
+            <input className="secondary w-24" name="partySize" type="number" min="1" max="32767" defaultValue="2" required />
+          </label>
+          <label className="grid gap-1">المدة بالدقائق
+            <input className="secondary w-24" name="durationMinutes" type="number" min="1" max="480" defaultValue="90" required />
+          </label>
+          <button className="action" disabled={!canAct || !available.length}>تسجيل الجلوس</button>
+        </form>}
         <div className="my-4 flex flex-wrap gap-2 text-xs font-bold">
           {Object.values(tableStates).map(({ label, colors }) => <span key={label} className={`rounded-full border px-3 py-1 ${colors}`}>{label}</span>)}
-          <span className="rounded-full border border-line px-3 py-1 text-muted">عدم الحضور · غير متاح عبر الخدمة</span>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {[...tables].map(([id, state]) => (
             <button key={id} aria-pressed={selectedTable === id} onClick={() => setSelectedTable(selectedTable === id ? "" : id)}
+              draggable={canAct && !!partyAt(id)}
+              onDragStart={event => {
+                event.dataTransfer.setData("text/plain", id);
+                event.dataTransfer.effectAllowed = "move";
+                setDragSource(id);
+              }}
+              onDragEnd={() => setDragSource("")}
+              onDragOver={event => {
+                if (canAct && dragSource && state === "available") event.preventDefault();
+              }}
+              onDrop={event => {
+                event.preventDefault();
+                if (dragSource) void move(dragSource, id);
+                setDragSource("");
+              }}
               className={`rounded-xl border p-3 text-start ${tableStates[state].colors} ${selectedTable === id ? "ring-2 ring-brand" : ""}`}>
               <span className="block text-lg font-bold" dir="auto">{tableName(id)}</span>
               <span className="block text-sm">{tableStates[state].label}</span>
@@ -122,26 +219,47 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
           ))}
         </div>
         {!tables.size && <p className="text-sm text-muted">{snapshot ? "لا توجد طاولات في نتيجة التوفّر الحالية." : "جارٍ تحميل خريطة الطاولات…"}</p>}
-        <p className="mt-4 text-sm text-muted">الجلوس دون حجز ونقل الطاولات غير متاحين عبر الخدمة الحالية.</p>
+        {movable.length > 0 && available.length > 0 && <form className="mt-4 flex flex-wrap items-end gap-3"
+          onSubmit={event => {
+            event.preventDefault();
+            void move(moveSource, String(new FormData(event.currentTarget).get("destination")));
+          }}>
+          <label className="grid gap-1">نقل من
+            <select className="secondary" value={moveSource} onChange={event => setMoveSource(event.target.value)} required>
+              <option value="" disabled>اختر طاولة مشغولة</option>
+              {movable.map(row => <option key={row.id} value={row.tableId}>{tableName(row.tableId)}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1">إلى
+            <select className="secondary" name="destination" defaultValue="" required>
+              <option value="" disabled>اختر طاولة متاحة</option>
+              {available.map(id => <option key={id} value={id}>{tableName(id)}</option>)}
+            </select>
+          </label>
+          <button className="secondary" disabled={!canAct}>نقل المجموعة</button>
+        </form>}
       </section>
       <section className="panel">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-bold">حجوزات اليوم</h2>
           {selectedTable && <button className="secondary" onClick={() => setSelectedTable("")}>عرض جميع الطاولات</button>}
         </div>
-        {feedback && <p className="notice mb-4" role="status">{feedback}</p>}
         <div className="divide-y divide-line">
           {today.filter(row => !selectedTable || row.tableId === selectedTable)
             .sort((a, b) => Date.parse(a.slot.startAt) - Date.parse(b.slot.startAt)).map(row => (
             <article key={row.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
               <div className="space-y-1">
                 <p className="font-bold">طاولة <bdi>{tableName(row.tableId)}</bdi> · {time.format(new Date(row.slot.startAt))}</p>
-                <p className="text-sm text-muted">{reservationLabels[row.status]} · {row.partySize.toLocaleString("ar-EG")} ضيوف · <bdi>{row.customerPhone}</bdi></p>
+                <p className="text-sm text-muted">{row.noShow ? "لم يحضر" : reservationLabels[row.status]} · {row.partySize.toLocaleString("ar-EG")} ضيوف · <bdi>{row.customerPhone ?? "دون حجز"}</bdi></p>
                 <p className="text-sm">العربون: <bdi>{money(row.depositPiastres)}</bdi></p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {row.status === "pending" && row.depositPiastres > 0 && <button className="action" disabled={!canAct} onClick={() => void mutate(row, "confirm")}>تأكيد باستلام العربون</button>}
                 {row.status === "confirmed" && <button className="action" disabled={!canAct} onClick={() => void mutate(row, "seated")}>تسجيل الجلوس</button>}
+                {row.status === "confirmed" && Date.parse(row.slot.startAt) <= now.getTime() &&
+                  <button className="secondary" disabled={!canAct} onClick={() => void mutate(row, "no-show")}>تسجيل عدم الحضور</button>}
+                {row.status === "seated" && !row.customerPhone &&
+                  <button className="secondary" disabled={!canAct} onClick={() => void mutate(row, "completed")}>إنهاء الجلسة</button>}
                 {["pending", "confirmed"].includes(row.status) && <button className="secondary" disabled={!canAct} onClick={() => void mutate(row, "cancelled")}>رفض الحجز</button>}
               </div>
             </article>

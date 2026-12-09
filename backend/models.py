@@ -72,3 +72,18 @@ class WalletEvent(Input):
     status: Literal["paid", "failed", "refunded"]
     amountPiastres: Money
     refundedPiastres: Money = None
+
+
+class WalkIn(Input):
+    tableId: UUID
+    partySize: PartySize
+    durationMinutes: Annotated[StrictInt, Field(ge=1, le=480)]
+
+
+class TableMove(Input):
+    reservationId: UUID
+    destinationTableId: UUID
+
+
+class OrderItemUpdate(Input):
+    status: Literal["preparing", "ready"]

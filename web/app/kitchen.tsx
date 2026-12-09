@@ -82,12 +82,13 @@ export function Kitchen({ session, branch, onExpired }: { session: Session; bran
     }
   }
 
-  async function advance(orderId: string, status: OrderStatus) {
+  async function advance(orderId: string, status: OrderStatus, itemId?: string) {
     if (busy || connection !== "online") return;
     setBusy(orderId);
     setFeedback("");
     try {
-      await api(`orders/${orderId}`, { token, method: "PATCH", body: { status } });
+      const path = itemId ? `orders/${orderId}/items/${itemId}` : `orders/${orderId}`;
+      await api(path, { token, method: "PATCH", body: { status } });
       refresh();
     } catch (error) {
       if (error instanceof ApiError && error.code === "UNAUTHENTICATED") onExpired();
@@ -112,34 +113,38 @@ export function Kitchen({ session, branch, onExpired }: { session: Session; bran
       </div>
       {error && <p className="notice" role="alert">{error} <button className="underline" onClick={refresh}>إعادة التحميل</button></p>}
       {feedback && <p className="notice" role="status">{feedback}</p>}
-      <p className="text-sm text-muted">الحالة المعروضة للأصناف هي حالة الطلب. وقت الجاهزية المتوقع غير متاح عبر الخدمة الحالية.</p>
       {!orders.length && <div className="panel py-12 text-center text-muted">{snapshot ? "لا توجد طلبات نشطة." : "جارٍ تحميل الطلبات…"}</div>}
       <section aria-label="طلبات المطبخ" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {orders.map(order => {
-          const next = order.status === "placed" ? "preparing" : order.status === "preparing" ? "ready" :
-            order.status === "ready" && session.principal.role === "manager" ? "served" : null;
-          return (
-            <article key={order.id} className="panel flex flex-col gap-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div><h2 className="text-lg font-bold">طلب <bdi>{order.id.slice(0, 8).toUpperCase()}</bdi></h2>
-                  <p className="mt-1 text-sm text-muted">وقت الإرسال للمطبخ {time.format(new Date(order.releaseAt))}</p>
-                </div>
-                <span className={`rounded-full px-3 py-1 text-xs font-bold ${statuses[order.status].colors}`}>{statuses[order.status].label}</span>
+        {orders.map(order => (
+          <article key={order.id} className="panel flex flex-col gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div><h2 className="text-lg font-bold">طلب <bdi>{order.id.slice(0, 8).toUpperCase()}</bdi></h2>
+                <p className="mt-1 text-sm text-muted">وقت الإرسال للمطبخ {time.format(new Date(order.releaseAt))}</p>
+                {order.preparationEtaAt && <p className="mt-1 text-sm">وقت الجاهزية المتوقع {time.format(new Date(order.preparationEtaAt))}</p>}
               </div>
-              <ul className="divide-y divide-line border-y border-line">
-                {order.items.map(item => (
-                  <li key={item.menuItemId} className="flex items-center justify-between gap-2 py-3">
-                    <span className="font-bold">{item.quantity.toLocaleString("ar-EG")} × <bdi>{item.name}</bdi></span>
-                    <span className="text-xs text-muted">{statuses[order.status].label}</span>
-                  </li>
-                ))}
-              </ul>
-              {next && <button className="action mt-auto" disabled={!!busy || connection !== "online"} onClick={() => void advance(order.id, next)}>
-                {{ preparing: "بدء التحضير", ready: "الطلب جاهز", served: "تسجيل التقديم" }[next]}
+              <span className={`rounded-full px-3 py-1 text-xs font-bold ${statuses[order.status].colors}`}>{statuses[order.status].label}</span>
+            </div>
+            <ul className="divide-y divide-line border-y border-line">
+              {order.items.map(item => (
+                <li key={item.menuItemId} className="flex items-center justify-between gap-2 py-3">
+                  <span className="font-bold">{item.quantity.toLocaleString("ar-EG")} × <bdi>{item.name}</bdi></span>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <span className="text-xs text-muted">{statuses[item.status].label}</span>
+                    {(order.status === "placed" || order.status === "preparing") && item.status !== "ready" &&
+                      <button className="secondary" disabled={!!busy || connection !== "online"}
+                        onClick={() => void advance(order.id, item.status === "placed" ? "preparing" : "ready", item.menuItemId)}>
+                        {item.status === "placed" ? "بدء تحضير الصنف" : "الصنف جاهز"}
+                      </button>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {order.status === "ready" && session.principal.role === "manager" &&
+              <button className="action mt-auto" disabled={!!busy || connection !== "online"} onClick={() => void advance(order.id, "served")}>
+                تسجيل التقديم
               </button>}
-            </article>
-          );
-        })}
+          </article>
+        ))}
       </section>
     </div>
   );

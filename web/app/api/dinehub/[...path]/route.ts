@@ -11,8 +11,16 @@ const routes: Record<string, RegExp[]> = {
     new RegExp(`^reservations/${uuid}/orders$`),
     new RegExp(`^orders/${uuid}$`),
   ],
-  POST: [/^sessions$/, new RegExp(`^reservations/${uuid}/payments$`)],
-  PATCH: [new RegExp(`^(reservations|orders)/${uuid}$`)],
+  POST: [
+    /^sessions$/,
+    /^reservations\/walk-in$/,
+    new RegExp(`^reservations/${uuid}/(payments|no-show)$`),
+    new RegExp(`^tables/${uuid}/move$`),
+  ],
+  PATCH: [
+    new RegExp(`^(reservations|orders)/${uuid}$`),
+    new RegExp(`^orders/${uuid}/items/${uuid}$`),
+  ],
   DELETE: [/^sessions\/current$/],
 };
 
@@ -22,7 +30,8 @@ function projectOrder(order: Order): Order {
     reservationId: order.reservationId,
     status: order.status,
     releaseAt: order.releaseAt,
-    items: order.items.map(({ menuItemId, name, quantity }) => ({ menuItemId, name, quantity })),
+    preparationEtaAt: order.preparationEtaAt,
+    items: order.items.map(({ menuItemId, name, quantity, status }) => ({ menuItemId, name, quantity, status })),
   };
 }
 
