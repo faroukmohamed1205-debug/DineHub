@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 export const moods = {
   quiet: 'هادئ', family: 'عائلي', friends: 'شبابي', window: 'نافذة', study: 'مذاكرة',
 } as const;
@@ -22,6 +24,7 @@ export type Order = {
 };
 export type Session = { sessionToken: string; expiresAt: string; principal: { type: 'customer'; phone: string } | { type: 'staff' } };
 export const apiOrigin = process.env.EXPO_PUBLIC_API_ORIGIN?.trim();
+export const demo = Platform.OS === 'web' && process.env.EXPO_PUBLIC_DEV_AUTH === '1';
 const errors: Record<string, string> = {
   INVALID_REQUEST: 'راجع البيانات اللي دخلتها وحاول تاني.',
   UNAUTHENTICATED: 'سجّل دخول من جديد.',
@@ -44,7 +47,7 @@ export const message = (error: unknown) => error instanceof ApiError ? error.mes
 
 type Options = { method?: string; body?: unknown; token?: string; key?: string; signal?: AbortSignal };
 export async function request<T>(path: string, { method = 'GET', body, token, key, signal }: Options = {}): Promise<T> {
-  if (!apiOrigin || !/^https:\/\/[^/\s?#]+\/?$/i.test(apiOrigin)) {
+  if (!apiOrigin || !(demo && apiOrigin === 'http://localhost:8000') && !/^https:\/\/[^/\s?#]+\/?$/i.test(apiOrigin)) {
     throw new ApiError('CONFIG', 'عنوان الخدمة مش متظبط. كلم الدعم.');
   }
   const headers: Record<string, string> = { Accept: 'application/json' };

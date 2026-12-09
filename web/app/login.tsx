@@ -3,6 +3,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { all, api, describe, type Branch, type Restaurant, type Session } from "../lib/api";
 
+const demo = process.env.NEXT_PUBLIC_DEV_AUTH === "1";
+
 export function Login({ onLogin, notice }: { onLogin: (session: Session, branch: Branch) => void; notice: string }) {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [restaurant, setRestaurant] = useState("");
@@ -46,9 +48,9 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
     setBusy(true);
     setError("");
     try {
-      const session = await api<Session>("sessions", {
+      const session = await api<Session>(demo ? "dev/sessions" : "sessions", {
         method: "POST",
-        body: { branchId, identityToken: String(form.get("identity")).trim() },
+        body: demo ? { branchId, role: form.get("role") } : { branchId, identityToken: String(form.get("identity")).trim() },
       });
       if (session.principal.type !== "staff" || session.principal.branchId !== branch.id ||
           !["manager", "reception", "kitchen"].includes(session.principal.role)) {
@@ -95,10 +97,18 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
               {branches.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
           </label>
+          {demo ? <label className="block space-y-2 text-sm font-bold">حساب العرض المحلي
+            <select className="field mt-2" name="role" disabled={busy}>
+              <option value="manager">المدير</option>
+              <option value="reception">الاستقبال</option>
+              <option value="kitchen">المطبخ</option>
+            </select>
+          </label> : <>
           <label className="block space-y-2 text-sm font-bold">رمز هوية الموظف
             <input className="field mt-2" name="identity" type="password" dir="ltr" autoComplete="off" spellCheck={false} required disabled={busy} />
           </label>
           <p className="text-sm text-muted">استخدم الرمز الصادر من مزوّد الهوية المعتمد لمطعمك.</p>
+          </>}
           <button className="action w-full" disabled={!branchId || busy}>{busy ? "جارٍ تسجيل الدخول…" : "تسجيل الدخول"}</button>
         </form>
       </div>

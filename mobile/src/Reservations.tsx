@@ -1,7 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useRef, useState } from 'react';
 import { Linking } from 'react-native';
-import { deadline, list, MenuItem, message, money, Order, Payment, request, Reservation, slotLabel } from './api';
+import { deadline, demo, list, MenuItem, message, money, Order, Payment, request, Reservation, slotLabel } from './api';
 import { LoadState } from './Discovery';
 import { useRead } from './hooks';
 import { Button, Card, Copy, Row } from './ui';
@@ -110,7 +110,8 @@ export function Booking({ initial, token, now, menu, track, releaseError }: {
       <Copy tone="heading">{seconds ? 'الوقت الباقي لتأكيد الحجز' : 'مهلة الحجز خلصت'}</Copy>
       {seconds > 0 ? <>
         <Copy tone="title">{egyptianNumber.format(Math.floor(seconds / 60))}:{egyptianNumber.format(seconds % 60)}</Copy>
-        {deposit?.status === 'pending' ? (deposit.checkoutUrl ?
+        {demo ? <Copy>ادفع المقدّم نقدًا عند الاستقبال، وبعد تأكيده تقدر تطلب من المنيو.</Copy> :
+          deposit?.status === 'pending' ? (deposit.checkoutUrl ?
           <Button label="افتح صفحة الدفع" onPress={checkout} disabled={action.busy} /> :
           <Copy>جاري تجهيز الدفع بالمحفظة…</Copy>) :
           deposit?.status === 'paid' ? <Copy>تم الدفع. جاري تحديث الحجز…</Copy> :

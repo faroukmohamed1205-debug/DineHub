@@ -120,7 +120,7 @@ class ContractRoute(APIRoute):
             # Starlette's cached body is reused by FastAPI and the webhook verifier.
             request._body = bytes(body)
             ip = request.client.host if request.client else "unknown"
-            maximum = 30 if self.endpoint.__name__ == "create_session" else 300
+            maximum = 30 if self.endpoint.__name__ in {"create_session", "create_demo_session"} else 300
             await rate_limit(request.app.state.redis, f"{maximum}:{ip}", maximum)
             return await handler(request)
 

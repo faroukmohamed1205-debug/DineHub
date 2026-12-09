@@ -8,6 +8,7 @@ import asyncpg
 import jwt
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException
@@ -44,6 +45,21 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, redirect_slashes=False, docs_url=None, redoc_url=None, openapi_url=None)
 for router in (reservations.router, orders.router, payments.router, websocket.router):
     app.include_router(router)
+
+
+if os.getenv("DEV_AUTH") == "1":
+    if os.getenv("DINEHUB_ENV", "").strip().lower() == "production":
+        raise RuntimeError("DEV_AUTH cannot be enabled in production.")
+
+    from . import demo
+
+    app.include_router(demo.router)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:8000", "http://localhost:3100", "http://localhost:8080"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    )
 
 
 @app.get("/health")
