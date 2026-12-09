@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Noto Sans Arabic", Tahoma, Arial, sans-serif;
+  --color-ink: #122f2c;
+  --color-muted: #526761;
+  --color-line: #dbe7df;
+  --color-surface: #f2f6ef;
+  --color-brand: #0b6754;
+}
+
+@layer base {
+  body { @apply min-h-screen bg-surface font-sans text-ink antialiased; }
+  button { @apply cursor-pointer disabled:cursor-not-allowed disabled:opacity-55; }
+  :focus-visible { @apply outline-2 outline-offset-4 outline-brand; }
+}
+@layer components {
+  .panel { @apply rounded-2xl border border-line bg-white p-5 shadow-sm sm:p-7; }
+  .field { @apply w-full rounded-xl border border-line bg-white px-3 py-2.5 text-ink; }
+  .action { @apply rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white hover:bg-ink; }
+  .secondary { @apply rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-bold hover:border-brand hover:text-brand; }
+  .notice { @apply rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-950; }
+}
