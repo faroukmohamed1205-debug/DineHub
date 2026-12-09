@@ -107,9 +107,13 @@ async def changed_reservations(redis, rows):
 @router.post("/sessions", status_code=201)
 async def create_session(body: SessionProof, request: Request):
     claims = await verify_identity(request.app, body.identityToken)
+    return await issue_session(request, claims, body.branchId)
+
+
+async def issue_session(request, claims, branch_id):
     phone = staff_id = None
     async with request.app.state.db.acquire() as db:
-        if body.branchId is None:
+        if branch_id is None:
             phone = claims.get("phone_number")
             if claims.get("kind") != "customer" or claims.get("phone_number_verified") is not True:
                 unauthorized()
@@ -121,12 +125,12 @@ async def create_session(body: SessionProof, request: Request):
                 unauthorized()
             member = await db.fetchrow(
                 "SELECT id, role FROM staff WHERE branch_id=$1 AND identity_subject=$2 AND enabled",
-                body.branchId, claims["sub"],
+                branch_id, claims["sub"],
             )
             if member is None:
                 forbidden()
             staff_id = member["id"]
-            principal = {"type": "staff", "staffId": staff_id, "branchId": body.branchId, "role": member["role"]}
+            principal = {"type": "staff", "staffId": staff_id, "branchId": branch_id, "role": member["role"]}
         token = secrets.token_urlsafe(32)
         expires = await db.fetchval(
             """

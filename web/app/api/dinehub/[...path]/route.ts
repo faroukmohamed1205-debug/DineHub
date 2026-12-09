@@ -37,7 +37,8 @@ function projectOrder(order: Order): Order {
 
 async function forward(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const path = (await params).path.join("/");
-  if (!routes[request.method]?.some(route => route.test(path))) {
+  const demoLogin = process.env.DEV_AUTH === "1" && request.method === "POST" && path === "dev/sessions";
+  if (!demoLogin && !routes[request.method]?.some(route => route.test(path))) {
     return Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
   }
   const headers = new Headers();
