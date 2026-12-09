@@ -1,0 +1,78 @@
+import asyncio
+import os
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+from uuid import uuid4
+
+import asyncpg
+import jwt
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
+from starlette.exceptions import HTTPException
+
+from . import orders, payments, reservations, websocket
+from .core import Problem, error_response, log
+from .worker import background
+
+
+@asynccontextmanager
+async def lifespan(app):
+    app.state.db = await asyncpg.create_pool(os.getenv("DATABASE_URL"), min_size=1, max_size=15, command_timeout=15)
+    app.state.redis = Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), socket_timeout=3)
+    jwks = os.getenv("IDENTITY_JWKS_URL")
+    app.state.jwks = jwt.PyJWKClient(jwks, timeout=5) if jwks else None
+    worker = None
+    try:
+        await app.state.redis.ping()
+        async with app.state.db.acquire() as db, db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(820104)")
+            await db.execute(Path(__file__).with_name("runtime.sql").read_text())
+        worker = asyncio.create_task(background(app))
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+        await app.state.redis.aclose()
+        await app.state.db.close()
+
+
+app = FastAPI(lifespan=lifespan, redirect_slashes=False, docs_url=None, redoc_url=None, openapi_url=None)
+for router in (reservations.router, orders.router, payments.router, websocket.router):
+    app.include_router(router)
+
+
+@app.exception_handler(Problem)
+async def contract_error(request, exc):
+    return error_response(exc, getattr(request.state, "request_id", str(uuid4())))
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    return await contract_error(request, Problem("INVALID_REQUEST", "The request does not match the contract."))
+
+
+@app.exception_handler(HTTPException)
+async def http_error(request, exc):
+    code, message = {
+        404: ("NOT_FOUND", "The resource was not found."),
+        405: ("METHOD_NOT_ALLOWED", "This method is unsupported for the resource."),
+    }.get(exc.status_code, ("INTERNAL_ERROR", "The request could not be completed."))
+    return error_response(Problem(code, message), getattr(request.state, "request_id", str(uuid4())), exc.headers)
+
+
+@app.exception_handler(RedisError)
+@app.exception_handler(asyncpg.PostgresConnectionError)
+@app.exception_handler(asyncpg.TransactionRollbackError)
+@app.exception_handler(TimeoutError)
+async def dependency_error(request, exc):
+    return await contract_error(request, Problem("SERVICE_UNAVAILABLE", "A required service is temporarily unavailable."))
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request, exc):
+    log.exception("Unhandled request failure", exc_info=exc)
+    return await contract_error(request, Problem("INTERNAL_ERROR", "An unexpected error occurred."))
