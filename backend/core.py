@@ -312,12 +312,15 @@ def check_interval(start, end):
 
 
 async def publish(redis, topics):
+    """Report whether Redis accepted every invalidation in this batch."""
     try:
         for topic in sorted(set(topics)):
             message = {"type": "changed", "topic": topic, "occurredAt": now().isoformat()}
             await redis.publish(CHANNEL, json.dumps(message))
     except RedisError:
         log.warning("Unable to publish an invalidation", exc_info=True)
+        return False
+    return True
 
 
 def reservation_topics(row):

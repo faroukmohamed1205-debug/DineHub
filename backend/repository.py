@@ -16,6 +16,8 @@ import os
 import re
 from contextlib import asynccontextmanager
 
+from .config import read_secret
+
 APP_ROLE = "dinehub_app"
 MIGRATION_ROLE = "dinehub_migrator"
 DEVELOPMENT_PII_KEY = "dinehub-development-pii-key"
@@ -50,12 +52,7 @@ def transfer_window_minutes():
 
 
 def pii_key():
-    key = os.environ.get("PII_KEY")
-    if key:
-        return key
-    if os.getenv("DINEHUB_ENV", "").strip().lower() == "production":
-        raise RuntimeError("PII_KEY must be set in production.")
-    return DEVELOPMENT_PII_KEY
+    return read_secret("PII_KEY", DEVELOPMENT_PII_KEY)
 
 
 def table_name(name):
