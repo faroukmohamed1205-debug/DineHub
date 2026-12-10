@@ -11,6 +11,9 @@ const routes: Record<string, RegExp[]> = {
     /^reservations$/,
     new RegExp(`^reservations/${uuid}/orders$`),
     new RegExp(`^orders/${uuid}$`),
+    /^dashboard$/,
+    /^dashboard\/\d{4}-\d{2}-\d{2}$/,
+    new RegExp(`^transfers/${uuid}/receipt$`),
   ],
   POST: [
     /^sessions$/,
@@ -60,6 +63,13 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
     });
     if (response.status === 204) return new Response(null, { status: 204, headers: responseHeaders });
+    // Receipts are image bytes, not JSON, so they are passed through untouched.
+    if (path.endsWith("/receipt")) {
+      return new Response(response.body, {
+        status: response.status,
+        headers: { ...responseHeaders, "Content-Type": response.headers.get("content-type") ?? "application/octet-stream" },
+      });
+    }
     const data = await response.json();
     const orders = path.startsWith("orders/") || path.endsWith("/orders");
     let payload = data;
