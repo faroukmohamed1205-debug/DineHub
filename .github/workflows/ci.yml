@@ -66,7 +66,7 @@ jobs:
           status=0
           python -m pytest tests -q --tb=short > pytest-output.log 2>&1 || status=$?
           if [ "$status" -ne 0 ]; then
-            grep -E "^(FAILED|ERROR) |^E " pytest-output.log | head -n 10 | while IFS= read -r line; do
+            grep -E "^(FAILED|ERROR) |^E " pytest-output.log | head -n 12 | while IFS= read -r line; do
               echo "::error ::$line"
             done
           fi
@@ -76,28 +76,25 @@ jobs:
         if: always()
         run: |
           python - > diag.log 2>&1 <<'PY'
-          import importlib, os, sys, traceback
-          PATH = "/v1/dev/sessions"
-          print("1 dev_auth_before:", repr(os.environ.get("DEV_AUTH")))
+          import importlib, os, sys
           os.environ["DEV_AUTH"] = "1"
           import backend.main as main
-          print("2 main_file:", getattr(main, "__file__", None))
-          print("3 initial_has_dev:", any(getattr(r, "path", None) == PATH for r in main.app.routes))
-          try:
-              module = importlib.reload(main)
-              print("4 reload_same_object:", module is main)
-              print("5 after_has_dev:", any(getattr(r, "path", None) == PATH for r in module.app.routes))
-              print("6 after_paths:", sorted({str(getattr(r, "path", None)) for r in module.app.routes}))
-          except Exception:
-              print("4 reload_failed:")
-              traceback.print_exc()
-          demo = sys.modules.get("backend.demo")
-          print("7 demo_loaded:", demo is not None)
-          if demo is not None:
-              print("8 demo_router_paths:", [getattr(r, "path", None) for r in demo.router.routes])
-          print("9 dev_auth_after:", repr(os.environ.get("DEV_AUTH")), "dinehub_env:", repr(os.environ.get("DINEHUB_ENV")))
+          before_id = id(main.app)
+          print("A before_n:", len(main.app.routes), "same_list:", main.app.routes is main.app.router.routes, "id:", before_id)
+          import backend.reservations as rr
+          print("B reservations_routes_before:", len(rr.router.routes))
+          module = importlib.reload(main)
+          print("C after_n:", len(module.app.routes), "changed_app:", id(module.app) != before_id, "same_list:", module.app.routes is module.app.router.routes)
+          print("D after_first12:", [(type(r).__name__, getattr(r, "path", None)) for r in module.app.routes][:12])
+          print("E reservations_routes_after:", len(rr.router.routes))
+          import backend.demo as dd
+          print("F demo_routes:", [getattr(r, "path", None) for r in dd.router.routes])
+          module.app.include_router(dd.router)
+          print("G after_manual_include_n:", len(module.app.routes))
+          import fastapi, starlette
+          print("H versions:", fastapi.__version__, starlette.__version__)
           PY
-          head -n 10 diag.log | while IFS= read -r line; do
+          head -n 9 diag.log | while IFS= read -r line; do
             echo "::error ::$line"
           done
           cat diag.log
