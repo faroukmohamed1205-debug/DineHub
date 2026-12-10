@@ -9,6 +9,9 @@
 # resolved to. Discount ceilings are per role; a refund additionally needs an open
 # shift. The middleware appends a denial to audit_events whenever a row here does
 # not match.
+#
+# Paths use Casbin keyMatch2, where `*` matches the rest of the path (including
+# further slashes) and `:id` matches one segment. `**` is NOT a keyMatch2 token.
 
 # --- anonymous: the signup-free guest surface ------------------------------
 p, anonymous, /v1/restaurants, read, r.obj.tenantId == r.sub.tenantId
@@ -23,21 +26,22 @@ p, anonymous, /v1/auth/refresh, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/webhooks/wallet, pay, r.obj.tenantId == r.sub.tenantId
 
 # --- platform_admin: cross tenant, no power over tenant money --------------
-p, platform_admin, /v1/platform/**, *, r.sub.platform
+p, platform_admin, /v1/platform/*, *, r.sub.platform
 p, platform_admin, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, platform_admin, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, platform_admin, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
 
 # --- owner: everything inside its own tenant -------------------------------
 p, owner, /v1/reservations, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
-p, owner, /v1/reservations/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, owner, /v1/reservations/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
 p, owner, /v1/orders, read, r.obj.tenantId == r.sub.tenantId
-p, owner, /v1/orders/**, *, r.obj.tenantId == r.sub.tenantId
-p, owner, /v1/tables/**, *, r.obj.tenantId == r.sub.tenantId
-p, owner, /v1/branches/**, *, r.obj.tenantId == r.sub.tenantId
-p, owner, /v1/payments/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
-p, owner, /v1/menu/**, *, r.obj.tenantId == r.sub.tenantId
-p, owner, /v1/shifts/**, *, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/orders/*, *, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/tables/*, *, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/branches/*, *, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/payments/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres && (r.act != "refund" || r.sub.shiftOpen)
+p, owner, /v1/payments/*/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, owner, /v1/menu/*, *, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/shifts/*, *, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
@@ -45,14 +49,14 @@ p, owner, /v1/sessions/current, delete, r.obj.tenantId == r.sub.tenantId
 
 # --- manager: operations, 200 EGP discount ceiling, refunds in shift -------
 p, manager, /v1/reservations, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
-p, manager, /v1/reservations/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
-p, manager, /v1/orders/**, *, r.obj.tenantId == r.sub.tenantId
-p, manager, /v1/tables/**, *, r.obj.tenantId == r.sub.tenantId
-p, manager, /v1/branches/**, *, r.obj.tenantId == r.sub.tenantId
-p, manager, /v1/payments/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
-p, manager, /v1/payments/:id/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
-p, manager, /v1/menu/**, *, r.obj.tenantId == r.sub.tenantId
-p, manager, /v1/shifts/**, *, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/reservations/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, manager, /v1/orders/*, *, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/tables/*, *, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/branches/*, *, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/payments/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres && (r.act != "refund" || r.sub.shiftOpen)
+p, manager, /v1/payments/*/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, manager, /v1/menu/*, *, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/shifts/*, *, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
@@ -60,15 +64,15 @@ p, manager, /v1/sessions/current, delete, r.obj.tenantId == r.sub.tenantId
 
 # --- reception: front of house, 50 EGP discount ceiling, refunds in shift --
 p, reception, /v1/reservations, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
-p, reception, /v1/reservations/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
-p, reception, /v1/tables/**, *, r.obj.tenantId == r.sub.tenantId
-p, reception, /v1/branches/**, read, r.obj.tenantId == r.sub.tenantId
+p, reception, /v1/reservations/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, reception, /v1/tables/*, *, r.obj.tenantId == r.sub.tenantId
+p, reception, /v1/branches/*, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/orders/:id, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/orders/:id, update, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/orders/:id/items/:id, read, r.obj.tenantId == r.sub.tenantId
-p, reception, /v1/payments/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
-p, reception, /v1/payments/:id/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
-p, reception, /v1/shifts/**, *, r.obj.tenantId == r.sub.tenantId
+p, reception, /v1/payments/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres && (r.act != "refund" || r.sub.shiftOpen)
+p, reception, /v1/payments/*/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, reception, /v1/shifts/*, *, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
@@ -79,7 +83,7 @@ p, kitchen, /v1/orders/:id, read, r.obj.tenantId == r.sub.tenantId
 p, kitchen, /v1/orders/:id, update, r.obj.tenantId == r.sub.tenantId
 p, kitchen, /v1/orders/:id/items/:id, read, r.obj.tenantId == r.sub.tenantId
 p, kitchen, /v1/orders/:id/items/:id, update, r.obj.tenantId == r.sub.tenantId
-p, kitchen, /v1/branches/**, read, r.obj.tenantId == r.sub.tenantId
+p, kitchen, /v1/branches/*, read, r.obj.tenantId == r.sub.tenantId
 p, kitchen, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, kitchen, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, kitchen, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
