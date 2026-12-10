@@ -26,6 +26,20 @@ VALUES ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-0000000
         '11000000-0000-4000-8000-000000000002', 'Achrafieh', 'Achrafieh, Beirut, Lebanon', 7500)
 ON CONFLICT (id) DO NOTHING;
 
+-- Where each tenant receives a transfer deposit. The two tenants deliberately differ
+-- in both the methods they accept and the account behind them, so a request served
+-- under the wrong tenant is visible in the API response and in the tests.
+INSERT INTO deposit_methods (tenant_id, method, account_label, account_number, instapay_address, qr_image_url)
+VALUES ('10000000-0000-4000-8000-000000000001', 'instapay', 'Nile Table InstaPay',
+        '01001234567', 'nile-table@instapay', '/qr/nile-table-instapay.svg'),
+       ('10000000-0000-4000-8000-000000000001', 'vodafone_cash', 'Nile Table Vodafone Cash',
+        '01001234567', NULL, '/qr/nile-table-vodafone-cash.svg'),
+       ('10000000-0000-4000-8000-000000000002', 'instapay', 'Cedar Grill InstaPay',
+        '01009876543', 'cedar-grill@instapay', '/qr/cedar-grill-instapay.svg'),
+       ('10000000-0000-4000-8000-000000000002', 'orange_cash', 'Cedar Grill Orange Cash',
+        '01009876543', NULL, '/qr/cedar-grill-orange-cash.svg')
+ON CONFLICT (tenant_id, method) DO NOTHING;
+
 INSERT INTO tables (id, tenant_id, branch_id, label, capacity, mood)
 SELECT ('30000000-0000-4000-8000-' || lpad(number::text, 12, '0'))::uuid,
        '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
