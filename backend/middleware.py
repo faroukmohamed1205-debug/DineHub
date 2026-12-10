@@ -9,7 +9,7 @@ import json
 from uuid import uuid4
 
 from .core import Problem, error_response, log
-from .tenancy import PLATFORM_PATHS, UnknownTenant, resolve
+from .tenancy import PLATFORM_PATHS, PUBLIC_PREFIXES, UnknownTenant, resolve
 
 MAX_BODY = 65536
 
@@ -80,4 +80,4 @@ def payload_of(body):
     return parsed if isinstance(parsed, dict) else {}
 
 
-__all__ = ["MAX_BODY", "PLATFORM_PATHS", "Replay", "TenantMiddleware", "payload_of", "read_body"]
+__all__ = ["MAX_BODY", "PLATFORM_PATHS", "PUBLIC_PREFIXES", "Replay", "TenantMiddleware", "payload_of", "read_body"]

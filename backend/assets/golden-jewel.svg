@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Golden Jewel">
+  <title>Golden Jewel</title>
+  <!-- Dark green plate with the gold cloche: the house mark, legible down to 16px. -->
+  <rect width="512" height="512" rx="96" fill="#0b3d2e"/>
+  <circle cx="256" cy="272" r="148" fill="#c9a227" fill-opacity="0.12"/>
+  <rect x="26" y="26" width="460" height="460" rx="74" fill="none" stroke="#c9a227" stroke-opacity="0.4" stroke-width="4"/>
+  <circle cx="256" cy="182" r="22" fill="#c9a227"/>
+  <rect x="244" y="190" width="24" height="32" rx="12" fill="#c9a227"/>
+  <path d="M136 330a120 120 0 0 1 240 0z" fill="#c9a227"/>
+  <path d="M136 330a120 120 0 0 1 240 0z" fill="none" stroke="#e8c65a" stroke-width="6"/>
+  <rect x="108" y="336" width="296" height="18" rx="9" fill="#e8c65a"/>
+  <rect x="150" y="368" width="212" height="12" rx="6" fill="#c9a227" fill-opacity="0.6"/>
+</svg>

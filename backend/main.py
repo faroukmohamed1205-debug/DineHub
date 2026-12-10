@@ -9,6 +9,7 @@ import jwt
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException
@@ -55,6 +56,11 @@ for router in (
     auth.router, platform_api.router, websocket.router, dashboard.router,
 ):
     app.include_router(router)
+
+# Brand assets live beside the code rather than in either client, so one mark
+# serves the guest app, the staff dashboard and the API alike. They are public:
+# see PUBLIC_PREFIXES in tenancy.py.
+app.mount("/assets", StaticFiles(directory=Path(__file__).with_name("assets")), name="assets")
 
 # Tenant resolution wraps every request; the single ABAC check runs inside it.
 # The last middleware added is the outermost, so Tenant is added after Authorization.
