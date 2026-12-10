@@ -8,7 +8,27 @@ export type Page<T> = { items: T[]; nextCursor: string | null };
 export type Restaurant = { id: string; name: string };
 export type Branch = { id: string; name: string; timeZone: string };
 export type Table = { id: string; label: string; capacity: number };
-export type ReservationStatus = "pending" | "confirmed" | "seated" | "completed" | "cancelled" | "expired";
+// The Stage 11 state machine: `held` is the search-step hold, the two awaiting
+// states belong to a transfer deposit, and `rejected` is reception's refusal.
+export type ReservationStatus =
+  | "held" | "awaiting_transfer" | "awaiting_review" | "confirmed"
+  | "seated" | "completed" | "cancelled" | "expired" | "rejected";
+export type DepositMethodType = "instapay" | "vodafone_cash" | "etisalat_cash" | "orange_cash";
+export type DepositMethod = {
+  method: DepositMethodType;
+  accountLabel: string;
+  accountNumber: string | null;
+  instapayAddress: string | null;
+  qrImageUrl: string;
+};
+export type DepositTransfer = {
+  id: string;
+  status: "awaiting_review" | "confirmed" | "rejected" | "expired";
+  method: DepositMethodType;
+  reference: string;
+  rejectionReason: string | null;
+  receiptImageUrl: string | null;
+};
 export type Reservation = {
   id: string;
   tableId: string;
@@ -17,7 +37,35 @@ export type Reservation = {
   partySize: number;
   slot: { startAt: string; endAt: string };
   status: ReservationStatus;
+  durationMinutes: number;
   depositPiastres: number;
+  expiresAt: string;
+  transferExpiresAt: string | null;
+  depositTransfer?: DepositTransfer | null;
+};
+// One guest's claim, as reception's review queue sees it: the account they were
+// told to pay, the reference their bank gave them, and the receipt to look at.
+export type Transfer = {
+  id: string;
+  reservationId: string;
+  paymentId: string;
+  method: DepositMethodType;
+  accountLabel: string;
+  accountNumber: string | null;
+  instapayAddress: string | null;
+  amountPiastres: number;
+  transferReference: string;
+  receiptImageUrl: string | null;
+  status: "awaiting_review" | "confirmed" | "rejected" | "expired";
+  submittedAt: string;
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+  partySize: number;
+  slot: { startAt: string; endAt: string };
+  tableId: string;
+  branchId: string;
+  customerPhone: string | null;
+  customerName: string | null;
 };
 export type OrderStatus = "placed" | "preparing" | "ready" | "served" | "cancelled";
 export type Order = {
@@ -83,6 +131,7 @@ export function describe(error: unknown) {
     HOLD_EXPIRED: "انتهت مهلة الحجز المؤقت.",
     SLOT_UNAVAILABLE: "الطاولة غير متاحة.",
     PAYMENT_EXISTS: "يوجد بالفعل طلب دفع لهذا العربون.",
+    TRANSFER_EXISTS: "يوجد بالفعل إيصال تحويل مسجل لهذا الحجز.",
     RATE_LIMITED: "طلبات كثيرة. حاول مرة أخرى بعد قليل.",
   };
   return error instanceof ApiError && Object.hasOwn(messages, error.code)
