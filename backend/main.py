@@ -43,7 +43,6 @@ async def lifespan(app):
     try:
         await app.state.redis.ping()
         async with app.state.db.acquire() as db, db.transaction():
-            await db.execute("SELECT pg_advisory_xact_lock(820104)")
             await db.execute(Path(__file__).with_name("runtime.sql").read_text())
         worker = asyncio.create_task(background(app))
         yield

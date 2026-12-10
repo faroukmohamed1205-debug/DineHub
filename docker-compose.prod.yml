@@ -33,8 +33,8 @@ services:
       PII_KEY: ${PII_KEY:?PII_KEY is required}
       FORWARDED_ALLOW_IPS: "*"
       PGHOST: postgres
-      PGUSER: dinehub
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      PGUSER: dinehub_api
+      PGPASSWORD: ${POSTGRES_API_PASSWORD:?Set POSTGRES_API_PASSWORD in .env}
       PGDATABASE: dinehub
       REDIS_URL: redis://redis:6379/0
       IDENTITY_ISSUER: ${IDENTITY_ISSUER:-}

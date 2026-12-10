@@ -45,20 +45,6 @@ CREATE DOMAIN piastres AS bigint CHECK (VALUE BETWEEN 0 AND 9007199254740991);
 CREATE DOMAIN hex_colour AS text CHECK (VALUE ~ '^#[0-9a-f]{6}$');
 CREATE DOMAIN tenant_slug AS text CHECK (VALUE ~ '^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$');
 
--- Two database roles keep tenancy enforceable. `dinehub_migrator` owns the schema
--- and runs migrations; `dinehub_app` is the only role a tenant request ever runs
--- as. The application role is never a superuser and never holds BYPASSRLS, so the
--- row level policies below always apply to it.
---
--- Let the connecting role assume both, which is what the API does per request.
-DO $$
-BEGIN
-    EXECUTE format('GRANT dinehub_app TO %I', current_user);
-    EXECUTE format('GRANT dinehub_migrator TO %I', current_user);
-EXCEPTION WHEN OTHERS THEN
-    RAISE NOTICE 'role membership grant skipped: %', SQLERRM;
-END $$;
-
 CREATE TABLE tenants (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     slug tenant_slug NOT NULL UNIQUE,
@@ -66,6 +52,10 @@ CREATE TABLE tenants (
     status tenant_status NOT NULL DEFAULT 'active',
     created_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
+
+-- Narrow pre-tenant read for host/path resolution and the background worker.
+CREATE VIEW active_tenant_directory AS
+    SELECT id, slug, name FROM tenants WHERE status = 'active';
 
 -- The palette the guest app and the staff dashboard publish as CSS variables.
 -- A tenant without a row here falls back to the default theme in the clients.
