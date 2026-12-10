@@ -62,7 +62,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/schema.sql
           psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/seed.sql
       - name: Run backend tests
-        run: pytest tests -q
+        run: python -m pytest tests -q
 
   mobile:
     name: Mobile app checks
