@@ -16,6 +16,8 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from redis.exceptions import RedisError
 
+from .security import decode_access
+
 log = logging.getLogger(__name__)
 CHANNEL = "dinehub:changes"
 
@@ -120,7 +122,7 @@ class ContractRoute(APIRoute):
             # Starlette's cached body is reused by FastAPI and the webhook verifier.
             request._body = bytes(body)
             ip = request.client.host if request.client else "unknown"
-            maximum = 30 if self.endpoint.__name__ in {"create_session", "create_demo_session"} else 300
+            maximum = 30 if self.endpoint.__name__ in {"create_session", "create_demo_session", "login"} else 300
             await rate_limit(request.app.state.redis, f"{maximum}:{ip}", maximum)
             return await handler(request)
 
@@ -138,17 +140,52 @@ def reject_constant(value):
     raise ValueError(value)
 
 
+# Opaque session tokens stay supported so a session minted before Stage 10 keeps
+# working; new clients carry a 15 minute JWT instead. The join is tenant-scoped
+# like every other tenant-owned read.
 SESSION_SQL = """
-SELECT s.id, s.customer_phone AS phone, s.staff_id, s.expires_at, st.branch_id, st.role
-FROM sessions s LEFT JOIN staff st ON st.id = s.staff_id
+SELECT s.id, s.customer_phone AS phone, s.staff_id, s.platform_admin_id, s.tenant_id,
+       s.expires_at, st.branch_id,
+       CASE WHEN s.platform_admin_id IS NOT NULL THEN 'platform_admin'::text
+            ELSE st.role::text END AS role,
+       (s.platform_admin_id IS NOT NULL) AS platform,
+       COALESCE(s.staff_id, s.platform_admin_id) AS actor_id
+FROM sessions s LEFT JOIN staff st ON st.tenant_id = s.tenant_id AND st.id = s.staff_id
 WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()
 AND (s.staff_id IS NULL OR st.enabled)
 """
 
 
+def principal_from_claims(claims):
+    """Shape a JWT claim set like a session row, so callers see one principal."""
+    role = claims.get("role")
+    actor = UUID(claims["actor"]) if claims.get("actor") else None
+    return {
+        "id": None,
+        "phone": claims.get("phone"),
+        "staff_id": actor if role in {"owner", "manager", "reception", "kitchen"} else None,
+        "platform_admin_id": actor if role == "platform_admin" else None,
+        "tenant_id": UUID(claims["tenant"]),
+        "expires_at": datetime.fromtimestamp(claims["exp"], UTC),
+        "branch_id": UUID(claims["branch"]) if claims.get("branch") else None,
+        "role": role,
+        "platform": role == "platform_admin",
+        "actor_id": actor,
+    }
+
+
 async def authenticate(db, token):
-    if not token or len(token) > 512:
+    """Resolve a bearer token to a principal: a 15 minute JWT or a session token."""
+    if not token or len(token) > 4096:
         unauthorized()
+    if token.count(".") == 2:
+        try:
+            claims = decode_access(token)
+        except jwt.PyJWTError:
+            unauthorized()
+        if claims.get("typ") != "access":
+            unauthorized()
+        return principal_from_claims(claims)
     principal = await db.fetchrow(SESSION_SQL, token_hash(token))
     if principal is None:
         unauthorized()
@@ -156,6 +193,10 @@ async def authenticate(db, token):
 
 
 async def actor(request, db):
+    """The authenticated principal, resolved once by the authorization middleware."""
+    principal = getattr(request.state, "principal", None)
+    if principal is not None:
+        return principal
     auth = request.headers.get("authorization", "").split()
     if len(auth) != 2 or auth[0].lower() != "bearer":
         unauthorized()
@@ -163,7 +204,7 @@ async def actor(request, db):
 
 
 def scope(principal):
-    return principal["phone"] or str(principal["staff_id"])
+    return principal["phone"] or str(principal["staff_id"] or principal["actor_id"])
 
 
 async def verify_identity(app, proof):
