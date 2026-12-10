@@ -13,12 +13,17 @@ would mean several unbounded reads and a join on the client.
 
 Nothing here writes, and nothing here decides tenancy: the repository's
 transaction publishes ``app.tenant_id`` and the row level policies restrict every
-statement below to it, so the branch argument can only ever name a branch inside
-the caller's own tenant. The role check is deliberately repeated after the policy
-file, so a later policy edit cannot quietly widen this view.
+statement below to it, so the branch in the principal's session can only ever
+name a branch inside the caller's own tenant. The role check is deliberately
+repeated after the policy file, so a later policy edit cannot quietly widen this
+view.
+
+The day is a path segment (``/v1/dashboard/2026-12-10``) rather than a query
+parameter so that this route needs no entry in the shared query allowlist: the
+snapshot of a day is the resource, and an unqualified ``/v1/dashboard`` is the
+same snapshot for today in the branch's own time zone.
 """
 from datetime import date as Day
-from uuid import UUID
 
 from fastapi import APIRouter, Request
 
@@ -62,9 +67,9 @@ ORDER BY lower(r.slot), r.id
 """
 
 # Deposit claims. Two different questions share one read: the review queue is
-# every claim still waiting, whatever day it belongs to (a claim left overnight
-# is exactly what the manager must not lose), while a decided claim is reported
-# for the chosen day by the moment it was decided.
+# every claim still waiting, whatever day it belongs to (a claim left overnight is
+# exactly what the manager must not lose), while a decided claim is reported for
+# the chosen day by the moment it was decided.
 DEPOSITS = """
 SELECT d.id, d.reservation_id, d.status::text AS status, d.method::text AS method,
        d.account_label, d.amount_piastres, d.transfer_reference, d.receipt_image_url,
@@ -170,8 +175,8 @@ def deposit_json(row):
 
 def table_json(row):
     status = row["reservation_status"]
-    # `occupied` is a party at the table; `held` is a live booking whose slot
-    # already began but which nobody has seated yet; `free` is everything else.
+    # `occupied` is a party at the table; `held` is a live booking whose slot has
+    # already begun but which nobody has seated yet; `free` is everything else.
     state = "occupied" if status == "seated" else "held" if status else "free"
     return {
         "id": row["id"],
@@ -185,53 +190,39 @@ def table_json(row):
     }
 
 
-def branch_for(principal, requested):
-    """The branch this read is about, and whether the caller may see it.
-
-    A manager is confined to their own branch. An owner may name any branch in
-    the tenant — the row level policies still confine the read to that tenant —
-    and falls back to their own when they name none. An owner whose staff row has
-    no branch at all has to say which branch they mean.
-    """
-    if principal["role"] not in MANAGER_ROLES:
-        forbidden()
-    own = principal["branch_id"]
-    if requested is not None:
-        if principal["role"] != "owner" and requested != own:
-            # Outside the caller's visibility, so 404 rather than a hint that the
-            # branch exists.
-            missing()
-        return requested
-    if own is None:
-        invalid("Name the branch with branchId.")
-    return own
-
-
 def day_for(value):
     if value is None:
         return None
     try:
         return Day.fromisoformat(value)
     except ValueError:
-        invalid("date must be an ISO calendar date, for example 2026-12-10.")
+        invalid("The day must be an ISO calendar date, for example 2026-12-10.")
 
 
-@router.get("/dashboard")
-async def dashboard(request: Request, date: str | None = None, branchId: UUID | None = None):
+async def snapshot(request: Request, day):
     """The whole branch in one read: bookings, deposit claims, live orders, tables.
 
-    `date` defaults to today in the branch's own time zone, which is the only
+    `day` is None for today in the branch's own time zone, which is the only
     reading of "today" that matches what the staff on the floor see.
     """
     async with request.state.repo.scoped() as db:
         principal = await actor(request, db)
-        branch = branch_for(principal, branchId)
+        # The policy file already limits this route to the two roles below; the
+        # check is repeated so a later policy edit cannot widen the view silently.
+        if principal["role"] not in MANAGER_ROLES:
+            forbidden()
+        branch = principal["branch_id"]
+        if branch is None:
+            # An owner whose staff row names no branch has no floor to look at.
+            # Every web session carries a branch, so this only guards a hand-made
+            # token; the answer is to say so rather than to guess a branch.
+            forbidden()
         profile = await db.fetchrow("SELECT id, name, time_zone FROM branches WHERE id=$1", branch)
         if profile is None:
             missing()
-        # The day's window is computed by PostgreSQL from the branch's own zone:
-        # the API never carries a time zone table of its own, and midnight in a
-        # zone with a DST change still lands on the day the staff mean.
+        # The day's window is computed by PostgreSQL from the branch's own zone: the
+        # API keeps no time zone table of its own, and midnight in a zone with a
+        # DST change still lands on the day the staff mean.
         window = await db.fetchrow(
             """WITH d AS (
                    SELECT COALESCE($1::date, (clock_timestamp() AT TIME ZONE $2::text)::date) AS day
@@ -240,13 +231,13 @@ async def dashboard(request: Request, date: str | None = None, branchId: UUID | 
                       day::timestamp AT TIME ZONE $2::text AS start_at,
                       (day + 1)::timestamp AT TIME ZONE $2::text AS end_at
                FROM d""",
-            day_for(date), profile["time_zone"],
+            day, profile["time_zone"],
         )
         bookings = await db.fetch(RESERVATIONS, branch, window["start_at"], window["end_at"])
         claims = await db.fetch(DEPOSITS, branch, window["start_at"], window["end_at"])
         tables = await db.fetch(TABLES, branch)
-        # Live orders: released to the pass and not yet served or cancelled. This
-        # is the kitchen screen's own definition, so the two never disagree.
+        # Live orders: released to the pass and not yet served or cancelled. This is
+        # the kitchen screen's own definition, so the two views never disagree.
         live = await db.fetch(
             ORDER_SQL + """
             WHERE release_at <= clock_timestamp() AND status IN ('placed','preparing','ready')
@@ -279,3 +270,15 @@ async def dashboard(request: Request, date: str | None = None, branchId: UUID | 
             "orders": orders,
             "occupancy": [table_json(row) for row in tables],
         }
+
+
+@router.get("/dashboard")
+async def dashboard(request: Request):
+    """The branch as it stands today, in the branch's own time zone."""
+    return await snapshot(request, None)
+
+
+@router.get("/dashboard/{date}")
+async def dashboard_day(request: Request, date: str):
+    """The branch's snapshot for one calendar day."""
+    return await snapshot(request, day_for(date))

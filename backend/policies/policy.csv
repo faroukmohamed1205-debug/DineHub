@@ -16,6 +16,10 @@
 # Stage 11 adds the `review` action for the two deposit-transfer decisions
 # (confirm / reject). No customer row grants it and no customer row grants the
 # transfer queue, so a guest can claim a transfer but can never rule on one.
+#
+# The manager dashboard adds two read-only rows per watching role: the unqualified
+# snapshot (today) and the snapshot of one day. Neither grants a write, and both
+# start from tenant equality like every other row here.
 
 # --- anonymous: the signup-free guest surface ------------------------------
 p, anonymous, /v1/restaurants, read, r.obj.tenantId == r.sub.tenantId
@@ -52,6 +56,8 @@ p, owner, /v1/transfers, read, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/transfers/:id/confirm, review, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/transfers/:id/reject, review, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/transfers/:id/receipt, read, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/dashboard, read, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/dashboard/:id, read, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
@@ -72,6 +78,8 @@ p, manager, /v1/transfers, read, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/transfers/:id/confirm, review, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/transfers/:id/reject, review, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/transfers/:id/receipt, read, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/dashboard, read, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/dashboard/:id, read, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
