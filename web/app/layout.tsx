@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { TenantThemeProvider } from "../lib/theme";
 import "./styles.css";
 
 export const metadata: Metadata = {
@@ -9,7 +10,9 @@ export const metadata: Metadata = {
 export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="ar" dir="rtl">
-      <body>{children}</body>
+      <body>
+        <TenantThemeProvider>{children}</TenantThemeProvider>
+      </body>
     </html>
   );
 }
