@@ -72,7 +72,7 @@ def host_of(scope):
 
 
 class TenantDirectory:
-    """Read-through cache over the tenants table.
+    """Read-through cache over the active tenant directory.
 
     Only hits are cached: a tenant created while the process is running is found
     on the next request instead of after the cache expires.
@@ -85,7 +85,7 @@ class TenantDirectory:
 
     async def _refresh(self, slug=None):
         if slug is None:
-            rows = await self._pool.fetch("SELECT id, slug, name FROM tenants WHERE status = 'active'")
+            rows = await self._pool.fetch("SELECT id, slug, name FROM public.active_tenant_directory")
         else:
             rows = await self._pool.fetch(
                 "SELECT id, slug, name FROM tenants WHERE slug = $1 AND status = 'active'", slug,
