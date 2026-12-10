@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, type Branch, type Session } from "../lib/api";
+import { useTenantTheme } from "../lib/theme";
 import { Kitchen } from "./kitchen";
 import { Login } from "./login";
 import { Reception } from "./reception";
@@ -13,6 +14,7 @@ export default function Home() {
   const [view, setView] = useState<"reception" | "kitchen">("reception");
   const [notice, setNotice] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
+  const { tenant, theme } = useTenantTheme();
   const expire = useCallback(() => {
     setAuth(undefined);
     setNotice("انتهت الجلسة أو تغيّرت صلاحياتها. سجّل الدخول من جديد.");
@@ -49,11 +51,14 @@ export default function Home() {
 
   return (
     <>
-      <header className="border-b border-line bg-white">
+      <header className="border-b border-line bg-panel">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-4 px-5 py-4 sm:px-8">
-          <div className="me-auto">
-            <p className="text-lg font-bold text-brand">داين هب</p>
-            <p className="text-xs text-muted"><bdi>{branch.name}</bdi> · {roleLabels[role]}</p>
+          <div className="me-auto flex items-center gap-3">
+            {theme.logoUrl && <img src={theme.logoUrl} alt={tenant.name} className="size-9 rounded-full object-cover" />}
+            <div>
+              <p className="text-lg font-bold brand">{tenant.name}</p>
+              <p className="text-xs text-muted"><bdi>{branch.name}</bdi> · {roleLabels[role]}</p>
+            </div>
           </div>
           {role === "manager" && (
             <nav aria-label="أقسام المطعم" className="flex gap-2">
