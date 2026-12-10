@@ -19,6 +19,17 @@ VALUES ('10000000-0000-4000-8000-000000000001', '/nile-table.svg', '#245344', '#
         '#1a1211', '#241a18', '#f6efe8', 'Cairo', 'Inter', 10)
 ON CONFLICT (tenant_id) DO NOTHING;
 
+-- Golden Jewel's palette is a row of its own, not the built-in default: dark green,
+-- gold and cream, in Cairo and Inter, with the dark trio the guest app switches to.
+-- The logo is stored as the path the API publishes absolute, because the guest app,
+-- the staff dashboard and the API are served from three different origins.
+INSERT INTO tenant_theme (tenant_id, logo_url, "primary", secondary, accent, bg, surface, text,
+                          bg_dark, surface_dark, text_dark, font_ar, font_en, radius)
+VALUES ('10000000-0000-4000-8000-000000000003', '/assets/golden-jewel.svg', '#0b3d2e', '#0a2f23',
+        '#c9a227', '#f5f1e8', '#fbf8f1', '#1c2b25',
+        '#0a1410', '#12211b', '#f4efe4', 'Cairo', 'Inter', 16)
+ON CONFLICT (tenant_id) DO NOTHING;
+
 INSERT INTO restaurants (id, tenant_id, name)
 VALUES ('10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'Nile Table'),
        ('11000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'Cedar Grill')
