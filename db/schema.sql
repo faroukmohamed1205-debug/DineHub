@@ -70,6 +70,11 @@ CREATE TABLE tenants (
 -- The palette the guest app and the staff dashboard publish as CSS variables.
 -- A tenant without a row here falls back to the default theme in the clients.
 -- `primary` is a reserved word in SQL, so the column is always quoted.
+--
+-- The three `*_dark` columns are the light-mode palette's dark counterpart: the
+-- clients swap `bg`, `surface` and `text` for them when the guest asks for dark
+-- mode. They are NOT NULL so no tenant can publish a null dark colour and leave a
+-- client guessing; the defaults match the clients' own fallback theme.
 CREATE TABLE tenant_theme (
     tenant_id uuid PRIMARY KEY REFERENCES tenants,
     logo_url text,
@@ -79,6 +84,9 @@ CREATE TABLE tenant_theme (
     bg hex_colour NOT NULL,
     surface hex_colour NOT NULL,
     text hex_colour NOT NULL,
+    bg_dark hex_colour NOT NULL DEFAULT '#171917',
+    surface_dark hex_colour NOT NULL DEFAULT '#222522',
+    text_dark hex_colour NOT NULL DEFAULT '#f3efe7',
     font_ar text NOT NULL,
     font_en text NOT NULL,
     radius smallint NOT NULL CHECK (radius BETWEEN 0 AND 32)
@@ -88,9 +96,11 @@ CREATE TABLE tenant_theme (
 -- the restaurant data that shipped before multi-tenancy.
 INSERT INTO tenants (id, slug, name)
 VALUES ('10000000-0000-4000-8000-000000000001', 'nile-table', 'Nile Table');
-INSERT INTO tenant_theme (tenant_id, logo_url, "primary", secondary, accent, bg, surface, text, font_ar, font_en, radius)
+INSERT INTO tenant_theme (tenant_id, logo_url, "primary", secondary, accent, bg, surface, text,
+                          bg_dark, surface_dark, text_dark, font_ar, font_en, radius)
 VALUES ('10000000-0000-4000-8000-000000000001', '/nile-table.svg', '#245344', '#0b6754', '#c9a227',
-        '#f8f3ea', '#fffcf6', '#212a24', 'Noto Sans Arabic', 'Noto Sans', 18);
+        '#f8f3ea', '#fffcf6', '#212a24',
+        '#141a18', '#1e2724', '#f2ede3', 'Noto Sans Arabic', 'Noto Sans', 18);
 
 -- A row is stamped with the tenant of the request that created it. Statements that
 -- arrive outside a tenant scope (migrations, fixtures) land on the backfilled tenant.
