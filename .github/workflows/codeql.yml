@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, audit/gap-report]
   schedule:
     - cron: "0 3 * * 1"
 
