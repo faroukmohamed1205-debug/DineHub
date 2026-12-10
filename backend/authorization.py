@@ -58,6 +58,10 @@ def action_of(method, path):
         return "refund"
     if path.endswith("/discount"):
         return "discount"
+    # Reception's deposit decisions are their own action: a role that may edit a
+    # reservation still may not rule on a transfer unless the policy says so.
+    if path.endswith("/confirm") or path.endswith("/reject"):
+        return "review"
     if method == "POST" and (path.endswith("/payments") or path == "/v1/webhooks/wallet"):
         return "pay"
     if path in {"/v1/sessions", "/v1/auth/login", "/v1/auth/refresh", "/v1/auth/logout"}:
