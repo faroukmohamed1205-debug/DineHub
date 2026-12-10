@@ -56,10 +56,11 @@ CREATE TABLE tenants (
 
 -- The palette the guest app and the staff dashboard publish as CSS variables.
 -- A tenant without a row here falls back to the default theme in the clients.
+-- `primary` is a reserved word in SQL, so the column is always quoted.
 CREATE TABLE tenant_theme (
     tenant_id uuid PRIMARY KEY REFERENCES tenants,
     logo_url text,
-    primary hex_colour NOT NULL,
+    "primary" hex_colour NOT NULL,
     secondary hex_colour NOT NULL,
     accent hex_colour NOT NULL,
     bg hex_colour NOT NULL,
@@ -74,7 +75,7 @@ CREATE TABLE tenant_theme (
 -- the restaurant data that shipped before multi-tenancy.
 INSERT INTO tenants (id, slug, name)
 VALUES ('10000000-0000-4000-8000-000000000001', 'nile-table', 'Nile Table');
-INSERT INTO tenant_theme (tenant_id, logo_url, primary, secondary, accent, bg, surface, text, font_ar, font_en, radius)
+INSERT INTO tenant_theme (tenant_id, logo_url, "primary", secondary, accent, bg, surface, text, font_ar, font_en, radius)
 VALUES ('10000000-0000-4000-8000-000000000001', '/nile-table.svg', '#245344', '#0b6754', '#c9a227',
         '#f8f3ea', '#fffcf6', '#212a24', 'Noto Sans Arabic', 'Noto Sans', 18);
 
