@@ -33,13 +33,26 @@ compare.
 1. A `/r/<slug>/…` path prefix, which is stripped before routing.
 2. The first host label (`<slug>.example.com`), ignoring reserved labels such as
    `www`, `api`, `admin` and `localhost`.
-3. `DEFAULT_TENANT_SLUG` (default `nile-table`), or the only active tenant.
+3. `DEFAULT_TENANT_SLUG` (default `golden-jewel`), or the only active tenant.
 
 `backend/middleware.py` runs this as the outermost middleware and publishes the
 result on `request.state.tenant`; unknown or malformed slugs are rejected rather
 than silently falling back. A `tenant_id` in a request body or query string is
 never read — the authorization middleware treats it as a forged value, writes a
 `crossTenant` audit event and answers `403`.
+
+The active-tenant snapshot expires five seconds after the database read starts.
+Requests using it do not extend its lifetime. An explicit subdomain or path for
+a suspended tenant returns `404 NOT_FOUND` once its cached entry expires or a
+worker refresh removes it. Reactivated tenants appear on the next refresh, and
+bare hosts still use the configured active tenant or the sole active tenant.
+
+The worker reads the active list from the database at the start of every cycle.
+An existing WebSocket rechecks tenant activity while polling and before
+forwarding events. If the tenant disappears, the connection closes with
+`4401`. An idle connection can take one Redis poll (up to 250 ms under normal
+polling) plus database and scheduling time to observe the expired snapshot.
+Requests or worker cycles that already resolved a tenant can finish in flight.
 
 ## One repository boundary
 
