@@ -62,7 +62,16 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/schema.sql
           psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/seed.sql
       - name: Run backend tests
-        run: python -m pytest tests -q
+        run: |
+          status=0
+          python -m pytest tests -q --tb=short > pytest-output.log 2>&1 || status=$?
+          if [ "$status" -ne 0 ]; then
+            grep -E "^(FAILED|ERROR) |^E " pytest-output.log | head -n 10 | while IFS= read -r line; do
+              echo "::error ::$line"
+            done
+          fi
+          tail -n 250 pytest-output.log
+          exit "$status"
 
   mobile:
     name: Mobile app checks
