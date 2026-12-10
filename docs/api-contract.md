@@ -74,7 +74,7 @@ Names, labels, addresses, descriptions, phone numbers, time zones, statuses, col
 
 | Method and path | Access | Body or query | Success | Additional errors |
 | --- | --- | --- | --- | --- |
-| POST `/v1/auth/login` | Anonymous | `{email,password,scope?:"staff"\|\|"platform"}` | 201 `{accessToken,refreshToken,expiresIn:900,principal}` | 401 UNAUTHENTICATED |
+| POST `/v1/auth/login` | Anonymous | `{email,password,scope?:"staff"\|"platform"}` | 201 `{accessToken,refreshToken,expiresIn:900,principal}` | 401 UNAUTHENTICATED |
 | POST `/v1/auth/refresh` | Anonymous | `{refreshToken}` | 201 `{accessToken,refreshToken,expiresIn:900}` | 401 UNAUTHENTICATED |
 | POST `/v1/auth/logout` | Authenticated | `{refreshToken}` | 204 | 401 UNAUTHENTICATED |
 | GET `/v1/auth/me` | Authenticated | No body | 200 `{role,tenantId,branchId?null,expiresAt}` | 401 UNAUTHENTICATED |
@@ -104,13 +104,13 @@ In the table, reception includes managers assigned to the same branch. Kitchen a
 | POST `/v1/tables/{tableId}/move` | Reception, keyed | `{reservationId, destinationTableId}` | 200 Reservation | 409 IDEMPOTENCY_CONFLICT, INVALID_STATE, SLOT_UNAVAILABLE |
 | GET `/v1/reservations` | Customer or reception | Pagination, optional `status` | 200 list of Reservation | - |
 | GET `/v1/reservations/{reservationId}` | Owner or reception | No body | 200 Reservation | - |
-| PATCH `/v1/reservations/{reservationId}` | Owner or reception | `{status:"cancelled"\|\|"seated"\|\|"completed"}` | 200 Reservation | 409 INVALID_STATE, HOLD_EXPIRED, BALANCE_DUE |
+| PATCH `/v1/reservations/{reservationId}` | Owner or reception | `{status:"cancelled"\|"seated"\|"completed"}` | 200 Reservation | 409 INVALID_STATE, HOLD_EXPIRED, BALANCE_DUE |
 | POST `/v1/reservations/{reservationId}/orders` | Owner, keyed | `{items:[{menuItemId,quantity}]}` | 201 Order | 409 IDEMPOTENCY_CONFLICT, INVALID_STATE, MENU_ITEM_UNAVAILABLE |
 | GET `/v1/reservations/{reservationId}/orders` | Owner or reception | Pagination | 200 list of Order | - |
 | GET `/v1/orders/{orderId}` | Owner, reception or kitchen | No body | 200 Order | - |
 | GET `/v1/branches/{branchId}/kitchen/orders` | Kitchen | Pagination | 200 list of released Order in placed, preparing or ready state | - |
-| PATCH `/v1/orders/{orderId}` | Owner, reception or kitchen | `{status:"cancelled"\|\|"preparing"\|\|"ready"\|\|"served"}` | 200 Order | 409 INVALID_STATE |
-| PATCH `/v1/orders/{orderId}/items/{itemId}` | Kitchen | `{status:"preparing"\|\|"ready"}` | 200 Order | 409 INVALID_STATE |
+| PATCH `/v1/orders/{orderId}` | Owner, reception or kitchen | `{status:"cancelled"\|"preparing"\|"ready"\|"served"}` | 200 Order | 409 INVALID_STATE |
+| PATCH `/v1/orders/{orderId}/items/{itemId}` | Kitchen | `{status:"preparing"\|"ready"}` | 200 Order | 409 INVALID_STATE |
 
 A booking names only a start time. The server derives `endAt` from `DEFAULT_SITTING_MINUTES` (15 to 480 minutes, 90 by default) and reports the result as `slot` plus `durationMinutes`; a client-supplied end time is not part of the request. The new reservation starts as `held` with a 15 minute `expiresAt`, or straight to `confirmed` when the branch deposit is zero. Booking returns 400 `INVALID_REQUEST` if capacity is exceeded or the interval or party size is invalid. `SLOT_UNAVAILABLE` covers equal or overlapping active slots. `ACTIVE_RESERVATION_LIMIT` covers three active holds or reservations on the verified phone. Reads and availability report an overdue `held` or `awaiting_transfer` row as expired as soon as its window passes, before the background sweep writes the status. An operation requiring an unexpired hold returns `HOLD_EXPIRED` after the deadline.
 
@@ -132,10 +132,10 @@ The API snapshots each menu item's configured `prepMinutes` when ordered. Unconf
 
 | Method and path | Access | Body or query | Success | Additional errors |
 | --- | --- | --- | --- | --- |
-| POST `/v1/reservations/{reservationId}/payments` | Owner for wallet or transfer, reception for cash or wallet, keyed | `{purpose:"deposit"\|\|"balance",method:"cash"\|\|"wallet"\|\|"transfer"}` | 201 Payment | 409 IDEMPOTENCY_CONFLICT, HOLD_EXPIRED, INVALID_STATE, PAYMENT_EXISTS |
+| POST `/v1/reservations/{reservationId}/payments` | Owner for wallet or transfer, reception for cash or wallet, keyed | `{purpose:"deposit"\|"balance",method:"cash"\|"wallet"\|"transfer"}` | 201 Payment | 409 IDEMPOTENCY_CONFLICT, HOLD_EXPIRED, INVALID_STATE, PAYMENT_EXISTS |
 | GET `/v1/reservations/{reservationId}/payments` | Owner or reception | Pagination | 200 list of Payment | - |
 | GET `/v1/payments/{paymentId}` | Owner or reception | No body | 200 Payment | - |
-| POST `/v1/webhooks/wallet` | Wallet adapter | `{eventId,paymentId,providerReference,status:"paid"\|\|"failed"\|\|"refunded",amountPiastres,refundedPiastres?}` | 204 | 400 INVALID_REQUEST, 409 PAYMENT_MISMATCH |
+| POST `/v1/webhooks/wallet` | Wallet adapter | `{eventId,paymentId,providerReference,status:"paid"\|"failed"\|"refunded",amountPiastres,refundedPiastres?}` | 204 | 400 INVALID_REQUEST, 409 PAYMENT_MISMATCH |
 
 A partial refund keeps the payment paid and reports the cumulative refund in `refundedPiastres`. A fully refunded payment has status `refunded`. Payment amount comes from the deposit snapshot or the computed outstanding balance. A positive deposit requires a live pending reservation. A positive balance requires a seated reservation with all orders served or cancelled. Zero amounts produce `INVALID_STATE`. `PAYMENT_EXISTS` means an attempt for the same purpose is pending or paid. Cash creation records receipt immediately and wallet creation may return pending with a null URL. A `transfer` payment stays `pending` until a receptionist rules on the claim (see below); it never captures anything by itself. Poll the payment resource until the URL or a terminal status is available. Deposit receipt and confirmation are atomic. Refunds and voids are system actions triggered by cancellation, expiry or reconciliation.
 
@@ -177,7 +177,7 @@ Upgrade with `GET /v1/ws` and subprotocol `dinehub.v1`. A successful upgrade ret
 | Server | `{type:"authenticated",id,expiresAt}` | Authentication succeeded |
 | Client | `{type:"subscribe",id,topic}` | Start receiving topic invalidations |
 | Client | `{type:"unsubscribe",id,topic}` | Stop receiving topic invalidations |
-| Server | `{type:"subscribed"\|\|"unsubscribed",id,topic}` | Subscription state updated |
+| Server | `{type:"subscribed"\|"unsubscribed",id,topic}` | Subscription state updated |
 | Server | `{type:"changed",topic,occurredAt}` | Refetch the corresponding REST resource |
 | Server | `{type:"error",id?,code,message}` | Command rejected |
 
