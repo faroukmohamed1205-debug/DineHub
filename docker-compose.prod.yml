@@ -28,6 +28,9 @@ services:
     build: ./backend
     restart: unless-stopped
     environment:
+      DINEHUB_ENV: production
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      PII_KEY: ${PII_KEY:?PII_KEY is required}
       FORWARDED_ALLOW_IPS: "*"
       PGHOST: postgres
       PGUSER: dinehub
