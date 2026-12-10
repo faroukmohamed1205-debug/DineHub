@@ -1,0 +1,11 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <rect width="512" height="512" rx="112" fill="#0B3D2E"/>
+  <circle cx="206" cy="196" r="13" fill="#F5F1E8"/>
+  <circle cx="306" cy="196" r="13" fill="#F5F1E8"/>
+  <path d="M136 320 A120 120 0 0 1 376 320 Z" fill="#C9A227"/>
+  <path d="M226 248 q30 26 60 0" stroke="#0B3D2E" stroke-width="9" fill="none" stroke-linecap="round"/>
+  <rect x="252" y="150" width="8" height="34" rx="4" fill="#C9A227"/>
+  <circle cx="256" cy="144" r="14" fill="#F5F1E8"/>
+  <rect x="112" y="320" width="288" height="22" rx="11" fill="#F5F1E8"/>
+  <text x="256" y="452" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="62" font-weight="bold" letter-spacing="3" fill="#F5F1E8">DineHub</text>
+</svg>

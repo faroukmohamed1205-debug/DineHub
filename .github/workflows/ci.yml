@@ -79,6 +79,8 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Generate icon PNGs
+        run: npm run icons
       - name: Typecheck
         run: npm run typecheck
 

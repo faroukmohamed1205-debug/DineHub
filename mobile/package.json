@@ -8,6 +8,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web --port 3000",
+    "icons": "node scripts/make-icons.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
