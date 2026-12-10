@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   api, ApiError, describe, money,
   type Branch, type OrderStatus, type ReservationStatus, type Session,
@@ -187,7 +187,7 @@ function Receipt({ url, token }: { url: string | null; token: string }) {
   return <span className="text-sm text-muted">{failed ? "تعذّر تحميل الإيصال." : "جارٍ تحميل الإيصال…"}</span>;
 }
 
-function Chip({ colors, children }: { colors: string; children: React.ReactNode }) {
+function Chip({ colors, children }: { colors: string; children: ReactNode }) {
   return <span className={`rounded-full border px-3 py-1 text-xs font-bold ${colors}`}>{children}</span>;
 }
 
