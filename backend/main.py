@@ -17,15 +17,21 @@ from starlette.responses import JSONResponse
 
 from . import auth, dashboard, orders, payments, platform_api, reservations, theme, transfers, websocket
 from .authorization import AuthorizationMiddleware, load_enforcer
+from .config import is_production
 from .core import Problem, error_response, log
 from .middleware import TenantMiddleware
-from .repository import TenantRepository
+from .repository import TenantRepository, pii_key
+from .security import signing_secret
 from .tenancy import TenantDirectory
 from .worker import background
 
 
 @asynccontextmanager
 async def lifespan(app):
+    if is_production():
+        signing_secret()
+        pii_key()
+
     app.state.db = await asyncpg.create_pool(os.getenv("DATABASE_URL"), min_size=1, max_size=15, command_timeout=15)
     app.state.redis = Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), socket_timeout=3)
     app.state.tenants = TenantDirectory(app.state.db)
@@ -68,7 +74,7 @@ app.add_middleware(TenantMiddleware)
 
 
 if os.getenv("DEV_AUTH") == "1":
-    if os.getenv("DINEHUB_ENV", "").strip().lower() == "production":
+    if is_production():
         raise RuntimeError("DEV_AUTH cannot be enabled in production.")
 
     from . import demo

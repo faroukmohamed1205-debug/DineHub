@@ -26,13 +26,27 @@ Create an A record for one fully qualified hostname such as `dinehub.example.com
 
 ## 3. Configure the release
 
-Check out the release on the VPS and run everything below from the repository root. For a new installation, create the root `.env` with private permissions.
+Check out the release on the VPS and run the commands below from the repository root. For a new installation, create a private root `.env` and generate four independent random values directly into it. This command refuses to overwrite an existing file.
 
 ```bash
-(umask 077; set -C; cat .env.example > .env) && nano .env
+(
+  umask 077
+  set -C
+  {
+    sed -E '/^(POSTGRES_PASSWORD|POSTGRES_API_PASSWORD|JWT_SECRET|PII_KEY)=/d' .env.example
+    for setting in POSTGRES_PASSWORD POSTGRES_API_PASSWORD JWT_SECRET PII_KEY; do
+      value=$(openssl rand -hex 32) || exit 1
+      printf '%s=%s\n' "$setting" "$value"
+    done
+  } > .env
+) && nano .env
 ```
 
-Set `DINEHUB_DOMAIN` to the DNS hostname without scheme, port or path. Generate independent passwords in a secret manager. Set `POSTGRES_PASSWORD` for the PostgreSQL administrator and `POSTGRES_API_PASSWORD` for `dinehub_api`. Production Compose passes only the latter to the API. Keep a third password for `dinehub_migration` in the operator's secret store and enter it only when applying migrations. Keep the existing administrator password on upgrades.
+Set `DINEHUB_DOMAIN` to the DNS hostname without scheme, port or path. `POSTGRES_PASSWORD` is the PostgreSQL administrator password, and the migration and role scripts run with it from inside the database container only. Keep it for the lifetime of the database unless you also rotate the PostgreSQL role password. `POSTGRES_API_PASSWORD` is the `dinehub_api` runtime login, and production Compose passes only that one to the API container. Keep a third password for `dinehub_migration` in the operator's secret store and enter it only when applying migrations, and keep the existing administrator password on upgrades.
+
+Production Compose explicitly sets `DINEHUB_ENV=production` on the API and requires `JWT_SECRET` and `PII_KEY`. The API rejects blank values and the known development defaults before connecting to PostgreSQL or Redis.
+
+On an existing installation, keep the current effective production keys and set them explicitly in the deployment configuration. If the installation used the development PII key, plan a migration before upgrading. Back up the database, retain the old key securely, and plan how to decrypt existing customer data with the old key and re-encrypt it with the new one. Without that migration, existing ciphertext will be unreadable after the switch. If you must change `JWT_SECRET`, previously issued access tokens signed with the old key will fail verification and clients must obtain fresh access tokens.
 
 For Android sign-in and staff sessions, set `IDENTITY_ISSUER`, `IDENTITY_AUDIENCE` and `IDENTITY_JWKS_URL` to the matching RS256 identity provider values. Register the native callback `dinehub://auth` with authorization code and PKCE. The provider must deliver the token claims described in [the backend README](../backend/README.md). Use approved test identities for a demo. For staff access, add an enabled staff membership for the provider's exact staff subject and branch.
 
