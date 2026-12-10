@@ -110,6 +110,12 @@ async def authorised_topic(ws, repo, token, topic):
         await topic_access(db, principal, topic)
 
 
+async def require_active_tenant(ws, tenant):
+    active = await ws.app.state.tenants.by_slug(tenant.slug)
+    if active is None or active.id != tenant.id:
+        raise Problem("UNAUTHENTICATED", "The restaurant is unavailable.")
+
+
 @router.websocket("/v1/ws")
 async def websocket(ws: WebSocket):
     if PROTOCOL not in ws.scope.get("subprotocols", []):
@@ -137,12 +143,14 @@ async def websocket(ws: WebSocket):
             principal = await principal_of(ws, repo, token)
         async with redis.pubsub() as pubsub:
             await pubsub.subscribe(CHANNEL)
+            await require_active_tenant(ws, tenant)
             await ws.send_json({"type": "authenticated", "id": command_id, "expiresAt": principal["expires_at"].isoformat()})
             topics = set()
             recent = deque([now().timestamp()])
             violations = 0
             reader = asyncio.create_task(command(ws))
             while True:
+                await require_active_tenant(ws, tenant)
                 await principal_of(ws, repo, token)
                 event = await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.25)
                 if event:
@@ -156,6 +164,7 @@ async def websocket(ws: WebSocket):
                                 raise
                             topics.discard(topic)
                         else:
+                            await require_active_tenant(ws, tenant)
                             await ws.send_json(payload)
                 if not reader.done():
                     continue
@@ -179,6 +188,7 @@ async def websocket(ws: WebSocket):
                     topic = body["topic"]
                     if not isinstance(topic, str):
                         invalid("Invalid topic.")
+                    await require_active_tenant(ws, tenant)
                     await authorised_topic(ws, repo, token, topic)
                     if body["type"] == "subscribe":
                         if topic not in topics and len(topics) >= 50:
