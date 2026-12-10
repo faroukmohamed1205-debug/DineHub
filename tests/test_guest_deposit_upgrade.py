@@ -1,3 +1,4 @@
+import os
 import subprocess
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -59,8 +60,14 @@ async def legacy_claim(db, tenant, table, *, link=None, image=None):
 
 
 def postgres_client(name):
+    # A newer pg_dump can emit settings that a PostgreSQL 16 server rejects.
+    # CI uses the client tools shipped with its PostgreSQL 16 service image.
+    container = os.getenv("DINEHUB_TEST_POSTGRES_CONTAINER")
+    if container:
+        return ["docker", "exec", "-i", "-e", "PGUSER", "-e", "PGPASSWORD", "-e", "PGDATABASE",
+                container, name, "-h", "127.0.0.1"]
     pg16 = Path("/usr/lib/postgresql/16/bin") / name
-    return str(pg16) if pg16.exists() else name
+    return [str(pg16) if pg16.exists() else name]
 
 
 def contains_marker(dump, marker):
@@ -106,7 +113,7 @@ async def test_legacy_guest_receipts_upgrade_dump_and_restore(monkeypatch):
 
             def dump():
                 return subprocess.run(
-                    [postgres_client("pg_dump"), "--no-owner", original],
+                    [*postgres_client("pg_dump"), "--no-owner", original],
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=30,
                 ).stdout
 
@@ -146,7 +153,7 @@ async def test_legacy_guest_receipts_upgrade_dump_and_restore(monkeypatch):
             await old.close()
 
         subprocess.run(
-            [postgres_client("psql"), "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", restored],
+            [*postgres_client("psql"), "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", restored],
             input=result, capture_output=True, check=True, timeout=30,
         )
         run_sql(restored, "db/postgres-access.sql")

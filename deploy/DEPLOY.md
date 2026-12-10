@@ -148,7 +148,8 @@ Keep the key separately from dumps and protect dumps and physical backups
 under the backup retention policy. Pre-upgrade backups, PostgreSQL WAL, and
 old physical pages can still contain plaintext. A logical dump after the
 migration contains the new schema and ciphertext. Provision the database
-roles before restoring a new dump so its grants can be reapplied.
+roles before restoring a new dump so its grants can be reapplied. Use
+PostgreSQL 16 client tools for dumps that will be restored to PostgreSQL 16.
 
 ### Rollback
 
