@@ -30,6 +30,15 @@ TENANT_TABLES = [
     "shifts", "tenant_theme", "audit_events",
 ]
 
+# Each fixture booking gets a day of its own, so two fixtures can never collide on
+# the exclusion constraint when several tests share one disposable database.
+FIXTURE_DAY = [40]
+
+
+def next_fixture_day():
+    FIXTURE_DAY[0] += 1
+    return FIXTURE_DAY[0]
+
 
 @pytest_asyncio.fixture
 async def client():
@@ -89,14 +98,14 @@ async def guest_token(client, monkeypatch, slug="nile-table"):
 async def foreign_rows(tenant_id, table_id):
     """A seated party plus an order, written straight into one tenant."""
     reservation_id, order_id = uuid4(), uuid4()
-    offset = secrets.randbelow(600)
+    days = next_fixture_day()
     await app.state.db.execute(
         """INSERT INTO reservations(id,tenant_id,table_id,party_size,slot,status,
                   idempotency_key,request_hash,deposit_piastres)
-           VALUES($1,$2,$3,2,tstzrange(now()+($4::int * interval '1 minute') + interval '30 days',
-                  now()+($4::int * interval '1 minute') + interval '30 days 90 minutes'),
+           VALUES($1,$2,$3,2,tstzrange(now()+($4::int * interval '1 day') + interval '30 days',
+                  now()+($4::int * interval '1 day') + interval '30 days 90 minutes'),
                   'seated',$5,sha256('fixture'::bytea),0)""",
-        reservation_id, UUID(tenant_id), UUID(table_id), offset, uuid4(),
+        reservation_id, UUID(tenant_id), UUID(table_id), days, uuid4(),
     )
     await app.state.db.execute(
         """INSERT INTO orders(id,tenant_id,reservation_id,idempotency_key,request_hash,
@@ -200,11 +209,17 @@ async def test_two_storefronts_render_with_their_own_theme_and_menu(client):
     assert {row["name"] for row in nile_items.values()}.isdisjoint(
         {row["name"] for row in cedar_items.values()})
 
-    # Each card carries both languages, a story and the moods the dish suits.
-    for row in [*nile_items.values(), *cedar_items.values()]:
-        assert row["taglineAr"] and row["taglineEn"]
-        assert row["storyAr"] and row["storyEn"]
-        assert row["pricePiastres"] > 0 and row["moodTags"]
+    # Each storefront card carries both languages, a story and the moods the dish
+    # suits. The card contract is about the two seeded menus; other suites create
+    # bare menu rows in the same branch for their order tests, so the seeded ids
+    # (4000… for Nile Table, 4100… for Cedar Grill) are the ones checked here.
+    cards = [row for row in [*nile_items.values(), *cedar_items.values()]
+             if str(row["id"]).startswith(("40000000-", "41000000-"))]
+    assert len(cards) == 25
+    for row in cards:
+        assert row["taglineAr"] and row["taglineEn"], row["name"]
+        assert row["storyAr"] and row["storyEn"], row["name"]
+        assert row["pricePiastres"] > 0 and row["moodTags"], row["name"]
 
     # The same palette is served for the staff dashboard.
     staff = await staff_token(NILE, NILE_BRANCH, "manager")
