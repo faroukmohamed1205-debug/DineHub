@@ -275,11 +275,14 @@ CREATE INDEX reservations_by_tenant ON reservations (tenant_id, id);
 CREATE FUNCTION set_reservation_state() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        IF ROW(NEW.id, NEW.tenant_id, NEW.table_id, NEW.customer_id, NEW.party_size, NEW.slot,
+        -- table_id is deliberately not part of the immutable set: moving a seated
+        -- party changes it, and the move rules below validate that change. Every
+        -- other identity and quote field may never change after insert.
+        IF ROW(NEW.id, NEW.tenant_id, NEW.customer_id, NEW.party_size, NEW.slot,
                NEW.idempotency_key, NEW.request_hash, NEW.created_at, NEW.expires_at,
                NEW.deposit_piastres)
            IS DISTINCT FROM
-           ROW(OLD.id, OLD.tenant_id, OLD.table_id, OLD.customer_id, OLD.party_size, OLD.slot,
+           ROW(OLD.id, OLD.tenant_id, OLD.customer_id, OLD.party_size, OLD.slot,
                OLD.idempotency_key, OLD.request_hash, OLD.created_at, OLD.expires_at,
                OLD.deposit_piastres) THEN
             RAISE EXCEPTION 'reservation identity and quote are immutable' USING ERRCODE = '23514';
