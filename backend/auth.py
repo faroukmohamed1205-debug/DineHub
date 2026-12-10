@@ -58,7 +58,7 @@ async def login(body: Credentials, request: Request):
         )
         access = access_token(
             member["id"], role, repo.tenant.id,
-            actor_id=member["id"], branch_id=branch_id, platform=platform,
+            actor_id=member["id"], branch_id=branch_id,
         )
     return {
         "accessToken": access,
@@ -88,11 +88,11 @@ async def refresh(body: RefreshInput, request: Request):
                 )
                 if member is None:
                     unauthorized()
-                role, branch_id, subject, platform = member["role"], member["branch_id"], member["id"], False
+                role, branch_id, subject = member["role"], member["branch_id"], member["id"]
             else:
-                role, branch_id, subject, platform = "platform_admin", None, previous["platform_admin_id"], True
+                role, branch_id, subject = "platform_admin", None, previous["platform_admin_id"]
             access = access_token(
-                subject, role, repo.tenant.id, actor_id=subject, branch_id=branch_id, platform=platform,
+                subject, role, repo.tenant.id, actor_id=subject, branch_id=branch_id,
             )
     except TokenRejected:
         unauthorized()
