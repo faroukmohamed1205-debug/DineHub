@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Request, Response
 
 from .core import ContractRoute, Problem, actor, fingerprint, forbidden, invalid, keyed, missing, now, page, publish, representation, scope, unauthorized
-from .models import MAX_MONEY, PaymentInput, WalletEvent
+from .models import MAX_MONEY, PaymentInput, RefundInput, WalletEvent
 from .reservations import changed_reservations, reservation, reservation_access
 
 router = APIRouter(prefix="/v1", route_class=ContractRoute)
@@ -86,7 +86,7 @@ async def cancel_payments(db, reservation_id):
 
 @router.post("/reservations/{reservationId}/payments", status_code=201)
 async def create_payment(reservationId: UUID, body: PaymentInput, request: Request, response: Response):
-    async with request.app.state.db.acquire() as db, db.transaction():
+    async with request.state.repo.scoped() as db, db.transaction():
         principal = await actor(request, db)
         if principal["phone"] and body.method == "cash":
             forbidden()
@@ -146,7 +146,7 @@ async def confirm_deposit(db, booking):
 
 @router.get("/reservations/{reservationId}/payments")
 async def reservation_payments(reservationId: UUID, request: Request):
-    async with request.app.state.db.acquire() as db:
+    async with request.state.repo.scoped() as db:
         principal = await actor(request, db)
         reservation_access(principal, await reservation(db, reservationId))
         return await page(
@@ -157,11 +157,38 @@ async def reservation_payments(reservationId: UUID, request: Request):
 
 @router.get("/payments/{paymentId}")
 async def get_payment(paymentId: UUID, request: Request):
-    async with request.app.state.db.acquire() as db:
+    async with request.state.repo.scoped() as db:
         principal = await actor(request, db)
         payload = await payment_json(db, paymentId)
         reservation_access(principal, await reservation(db, payload["reservationId"]))
         return payload
+
+
+@router.post("/payments/{paymentId}/refund")
+async def refund_payment(paymentId: UUID, body: RefundInput, request: Request):
+    """Refund part or all of a paid payment.
+
+    The shift scoping lives in the policy file: `r.sub.shiftOpen` is false when the
+    caller has no open shift, so the request never reaches this handler.
+    """
+    async with request.state.repo.scoped() as db, db.transaction():
+        principal = await actor(request, db)
+        if principal["role"] not in {"owner", "manager", "reception"}:
+            forbidden()
+        row = await db.fetchrow("SELECT * FROM payments WHERE id=$1 FOR UPDATE", paymentId)
+        if row is None:
+            missing()
+        booking = await reservation(db, row["reservation_id"], lock=True)
+        reservation_access(principal, booking)
+        if row["status"] != "paid":
+            raise Problem("INVALID_STATE", "Only a paid payment can be refunded.")
+        outstanding = row["amount_piastres"] - row["refunded_piastres"]
+        if not 0 < body.amountPiastres <= outstanding:
+            invalid("The refund must not exceed the unrefunded amount.")
+        await refund(db, row, body.amountPiastres)
+        payload = await payment_json(db, paymentId)
+    await changed_reservations(request.app.state.redis, [booking])
+    return payload
 
 
 def verify_signature(request, raw):
@@ -191,7 +218,7 @@ async def wallet_webhook(body: WalletEvent, request: Request):
             invalid("A refund requires a valid cumulative refund amount.")
     elif "refundedPiastres" in body.model_fields_set:
         invalid("Only refund events may contain refundedPiastres.")
-    async with request.app.state.db.acquire() as db, db.transaction():
+    async with request.state.repo.scoped() as db, db.transaction():
         booking = await apply_event(db, body)
     if booking:
         await changed_reservations(request.app.state.redis, [booking])
