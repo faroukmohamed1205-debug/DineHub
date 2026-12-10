@@ -79,7 +79,11 @@ async def cancel_payments(db, reservation_id):
     for row in payments:
         if row["status"] == "pending":
             await db.execute("UPDATE payments SET status='voided' WHERE id=$1", row["id"])
-            await queue_wallet(db, row["id"], "void", row["amount_piastres"])
+            # Only a wallet attempt was ever handed to the adapter. A cash or transfer
+            # row has no provider-side attempt to void, and queueing one would make the
+            # worker post a void for money the platform never held.
+            if row["method"] == "wallet":
+                await queue_wallet(db, row["id"], "void", row["amount_piastres"])
         else:
             await refund(db, row, row["amount_piastres"] - row["refunded_piastres"])
 
@@ -92,6 +96,13 @@ async def create_payment(reservationId: UUID, body: PaymentInput, request: Reque
             forbidden()
         if principal["role"] == "kitchen":
             forbidden()
+        # A transfer is a claim the guest makes about money they sent themselves, so
+        # only the guest can start one — never staff acting on their behalf.
+        if body.method == "transfer":
+            if not principal["phone"]:
+                forbidden()
+            if body.purpose != "deposit":
+                raise Problem("INVALID_STATE", "A transfer is only accepted for the deposit.")
         key, digest, existing = await keyed(db, request, principal, "payments", body.model_dump())
         if existing:
             response.status_code = 200
@@ -106,8 +117,8 @@ async def create_payment(reservationId: UUID, body: PaymentInput, request: Reque
         if body.purpose == "deposit":
             if booking["status"] == "expired":
                 raise Problem("HOLD_EXPIRED", "The reservation hold has expired.")
-            if booking["status"] != "pending":
-                raise Problem("INVALID_STATE", "A deposit requires a pending reservation.")
+            if booking["status"] != "held":
+                raise Problem("INVALID_STATE", "A deposit requires a held reservation.")
             amount = booking["deposit_piastres"]
         else:
             if booking["status"] != "seated":
@@ -117,18 +128,31 @@ async def create_payment(reservationId: UUID, body: PaymentInput, request: Reque
             raise Problem("INVALID_STATE", "There is no payable amount within supported limits.")
         payment_id = uuid4()
         cash = body.method == "cash"
+        # A transfer has no provider on our side at all: the guest pays from their own
+        # bank app, so there is no reference to hand out and no wallet action to queue.
+        provider_reference = None if cash or body.method == "transfer" else str(payment_id)
         await db.execute(
             """INSERT INTO payments(id,reservation_id,purpose,method,status,amount_piastres,
                       provider_reference,idempotency_key,request_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)""",
             payment_id, reservationId, body.purpose, body.method, "paid" if cash else "pending", amount,
-            None if cash else str(payment_id), key, digest,
+            provider_reference, key, digest,
         )
-        if not cash:
+        if body.method == "wallet":
             await queue_wallet(db, payment_id, "create", amount)
-        elif body.purpose == "deposit":
+        elif cash and body.purpose == "deposit":
             await confirm_deposit(db, booking)
+        elif body.method == "transfer":
+            # Enter the transfer window. The trigger stamps its deadline; nothing in
+            # this request chooses how long the guest has.
+            await db.execute("UPDATE reservations SET status='awaiting_transfer' WHERE id=$1", reservationId)
         payload = await payment_json(db, payment_id)
         row = await reservation(db, reservationId)
+        if body.method == "transfer":
+            from .transfers import deposit_methods
+
+            payload["depositMethods"] = await deposit_methods(db)
+            payload["transferExpiresAt"] = row["transfer_expires_at"]
+            payload["amountPiastres"] = amount
     await changed_reservations(request.app.state.redis, [row])
     return payload
 
@@ -230,6 +254,9 @@ async def apply_event(db, event, *, reconciled=False):
         mismatch()
     booking = await reservation(db, reservation_id, lock=True)
     row = await db.fetchrow("SELECT * FROM payments WHERE id=$1", event.paymentId)
+    # The adapter only ever speaks for a wallet attempt. A cash or transfer row can
+    # never be confirmed by a webhook, which is what keeps a transfer deposit in
+    # reception's hands.
     if (
         row["method"] != "wallet" or row["provider_reference"] != event.providerReference
         or row["amount_piastres"] != event.amountPiastres
@@ -279,7 +306,7 @@ async def apply_event(db, event, *, reconciled=False):
         )
         can_capture = (
             status != "voided" and not replacement
-            and booking["status"] == ("pending" if row["purpose"] == "deposit" else "seated")
+            and booking["status"] == ("held" if row["purpose"] == "deposit" else "seated")
         )
         if not can_capture:
             await db.execute("UPDATE payments SET status='voided' WHERE id=$1", row["id"])
