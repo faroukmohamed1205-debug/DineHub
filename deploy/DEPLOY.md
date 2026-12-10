@@ -89,12 +89,12 @@ dc exec -T postgres psql -X -U dinehub -d dinehub -v ON_ERROR_STOP=1 < db/postgr
 dc exec postgres psql -X -U dinehub -d dinehub -c '\password dinehub_api'
 dc exec postgres psql -X -U dinehub -d dinehub -c '\password dinehub_migration'
 dc exec -T postgres psql -X -U dinehub -d dinehub -v ON_ERROR_STOP=1 < db/postgres-access.sql
-dc up -d --build --wait
+# Apply the guest session and receipt upgrade below if required, then restart.
 ```
 
 Use the password prompts when first provisioning the logins or intentionally rotating their passwords. Both SQL scripts can be rerun without resetting passwords or reapplying the baseline. The access script transfers ownership of existing application objects to `dinehub_migrator` while preserving rows, RLS policies, and the administrator's extension ownership. Verify readiness, tenant lookup, and a known booking and order after the switch.
 
-The API startup SQL is read-only. Before `SET LOCAL ROLE dinehub_app`, readiness checks the connection and the tenant directory reads only the active tenant ID, slug and name through its view. Request and worker data queries continue to run in tenant-scoped transactions. The API login has no migration-role membership.
+After all required migrations succeed, restart with `dc up -d --build --wait`. The API startup SQL is read-only. Before `SET LOCAL ROLE dinehub_app`, readiness checks the connection and the tenant directory reads only the active tenant ID, slug and name through its view. Request and worker data queries continue to run in tenant-scoped transactions. The API login has no migration-role membership.
 
 ### Upgrade guest sessions and deposit receipts
 
@@ -151,9 +151,9 @@ migration contains the new schema and ciphertext. Provision the database
 roles before restoring a new dump so its grants can be reapplied. Use
 PostgreSQL 16 client tools for dumps that will be restored to PostgreSQL 16.
 
-### Rollback
+### Roll back only the PostgreSQL login change
 
-Keep the database changes and API login in place. To roll back the API image to the immediately preceding release, stop the API, temporarily restore the column-level lookup needed by that image, and deploy the previous image using the **current** production Compose credentials.
+Use these steps only for the database credential release. For rollback across the guest session and receipt migration, follow its backup restore procedure above. Keep the database changes and API login in place. To roll back the API image to the immediately preceding release, stop the API, temporarily restore the column-level lookup needed by that image, and deploy the previous image using the **current** production Compose credentials.
 
 ```bash
 dc stop api
