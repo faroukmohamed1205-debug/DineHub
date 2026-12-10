@@ -18,15 +18,28 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TYPE tenant_status AS ENUM ('active', 'suspended');
 CREATE TYPE table_mood AS ENUM ('quiet', 'family', 'friends', 'window', 'study');
-CREATE TYPE reservation_status AS ENUM ('pending', 'confirmed', 'seated', 'completed', 'cancelled', 'expired');
+-- Stage 11 replaces `pending` with `held` and adds the two transfer states plus
+-- `rejected`. The enum values are created here, never with ALTER TYPE ADD VALUE,
+-- because this file is applied to an empty database in CI: the type does not exist
+-- before BEGIN, so a value added inside the transaction would be unusable in it.
+CREATE TYPE reservation_status AS ENUM (
+    'held', 'awaiting_transfer', 'awaiting_review', 'confirmed',
+    'seated', 'completed', 'cancelled', 'expired', 'rejected'
+);
 CREATE TYPE order_status AS ENUM ('placed', 'preparing', 'ready', 'served', 'cancelled');
 -- Roles that belong to one tenant's staff roster.
 CREATE TYPE staff_role AS ENUM ('owner', 'manager', 'reception', 'kitchen');
 -- Every principal the platform can authenticate, including platform operators
 -- and the signup-free guest.
 CREATE TYPE app_role AS ENUM ('platform_admin', 'owner', 'manager', 'reception', 'kitchen', 'customer');
-CREATE TYPE payment_method AS ENUM ('cash', 'wallet');
+-- `transfer` is a bank/wallet deposit made outside the platform: the customer sends
+-- the money to the restaurant's own account and claims it with a receipt. It is
+-- never captured by the wallet adapter and never confirmed from the customer side.
+CREATE TYPE payment_method AS ENUM ('cash', 'wallet', 'transfer');
 CREATE TYPE payment_status AS ENUM ('pending', 'paid', 'failed', 'voided', 'refunded');
+-- How a tenant wants to receive a transfer deposit.
+CREATE TYPE deposit_method AS ENUM ('instapay', 'vodafone_cash', 'etisalat_cash', 'orange_cash');
+CREATE TYPE transfer_status AS ENUM ('awaiting_review', 'confirmed', 'rejected', 'expired');
 CREATE DOMAIN phone_e164 AS text CHECK (VALUE ~ '^[+][1-9][0-9]{7,14}$');
 CREATE DOMAIN piastres AS bigint CHECK (VALUE BETWEEN 0 AND 9007199254740991);
 CREATE DOMAIN hex_colour AS text CHECK (VALUE ~ '^#[0-9a-f]{6}$');
@@ -228,6 +241,11 @@ CREATE FUNCTION decrypt_pii(ciphertext bytea) RETURNS text LANGUAGE sql STABLE A
                 ELSE pgp_sym_decrypt(ciphertext, current_setting('app.pii_key')) END
 $$;
 
+-- A reservation's `slot` length is a house rule, not a customer choice: Stage 11
+-- removes the sitting-duration field from the booking form and the API fills the
+-- end of the slot from its own default. `expires_at` is the search-step hold (15
+-- minutes, the window in which the guest pays); `transfer_expires_at` is the
+-- longer window in which a guest who chose a transfer deposit must claim it.
 CREATE TABLE reservations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
@@ -239,12 +257,13 @@ CREATE TABLE reservations (
         AND NOT lower_inf(slot) AND NOT upper_inf(slot)
         AND isfinite(lower(slot)) AND isfinite(upper(slot))
     ),
-    status reservation_status NOT NULL DEFAULT 'pending',
+    status reservation_status NOT NULL DEFAULT 'held',
     no_show boolean NOT NULL DEFAULT false,
     idempotency_key uuid NOT NULL,
     request_hash bytea NOT NULL CHECK (octet_length(request_hash) = 32),
     created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
     expires_at timestamptz NOT NULL,
+    transfer_expires_at timestamptz,
     deposit_piastres piastres NOT NULL,
     active_position smallint,
     UNIQUE (tenant_id, id),
@@ -253,26 +272,39 @@ CREATE TABLE reservations (
     FOREIGN KEY (tenant_id, customer_id) REFERENCES customers (tenant_id, id),
     CHECK (NOT no_show OR status = 'cancelled'),
     CHECK (expires_at = created_at + interval '15 minutes'),
+    CHECK (status <> 'awaiting_transfer' OR transfer_expires_at IS NOT NULL),
     CHECK (
-        (status IN ('pending', 'confirmed', 'seated')
+        (status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated')
          AND active_position IS NOT NULL AND active_position BETWEEN 1 AND 3)
-        OR (status IN ('completed', 'cancelled', 'expired') AND active_position IS NULL)
+        OR (status IN ('completed', 'cancelled', 'expired', 'rejected') AND active_position IS NULL)
     ),
     CONSTRAINT reservations_no_overlap
         EXCLUDE USING gist (tenant_id WITH =, table_id WITH =, slot WITH &&)
-        WHERE (status IN ('pending', 'confirmed', 'seated'))
+        WHERE (status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated'))
 );
 
 -- Terminal records retain their historical slot and release both booking indexes.
+-- Every state from `held` through `seated` still occupies the table, which is what
+-- keeps the table reserved while a transfer waits for a receptionist's review.
 CREATE UNIQUE INDEX reservations_unique_table_slot ON reservations (tenant_id, table_id, slot)
-    WHERE status IN ('pending', 'confirmed', 'seated');
+    WHERE status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated');
 CREATE UNIQUE INDEX reservations_max_three_active ON reservations (tenant_id, customer_id, active_position)
-    WHERE status IN ('pending', 'confirmed', 'seated');
-CREATE INDEX reservations_pending_deadline ON reservations (tenant_id, expires_at, id) WHERE status = 'pending';
+    WHERE status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated');
+CREATE INDEX reservations_hold_deadline ON reservations (tenant_id, expires_at, id) WHERE status = 'held';
+CREATE INDEX reservations_transfer_deadline ON reservations (tenant_id, transfer_expires_at, id)
+    WHERE status = 'awaiting_transfer';
 CREATE INDEX reservations_by_customer ON reservations (tenant_id, customer_id, created_at DESC, id);
 CREATE INDEX reservations_by_tenant ON reservations (tenant_id, id);
 
 CREATE FUNCTION set_reservation_state() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    -- The transfer window is a house setting, not a client input: the trigger stamps
+    -- it whenever a reservation enters `awaiting_transfer`, so no request body can
+    -- widen or shorten it. `awaiting_review` has no deadline at all — the transition
+    -- whitelist below lets only a reception decision leave it, so the background
+    -- sweeper can never race the receptionist who has the claim open.
+    window_minutes integer :=
+        COALESCE(NULLIF(current_setting('app.transfer_window_minutes', true), ''), '30')::integer;
 BEGIN
     IF TG_OP = 'UPDATE' THEN
         -- table_id is deliberately not part of the immutable set: moving a seated
@@ -299,25 +331,39 @@ BEGIN
             RAISE EXCEPTION 'invalid table move' USING ERRCODE = '23514';
         END IF;
         IF OLD.status <> NEW.status AND NOT (
-            (OLD.status = 'pending' AND NEW.status IN ('confirmed', 'cancelled', 'expired'))
+            (OLD.status = 'held' AND NEW.status IN ('awaiting_transfer', 'confirmed', 'cancelled', 'expired'))
+            OR (OLD.status = 'awaiting_transfer' AND NEW.status IN ('awaiting_review', 'cancelled', 'expired'))
+            OR (OLD.status = 'awaiting_review' AND NEW.status IN ('confirmed', 'rejected', 'cancelled'))
             OR (OLD.status = 'confirmed' AND NEW.status IN ('seated', 'cancelled'))
             OR (OLD.status = 'seated' AND NEW.status = 'completed')
         ) THEN
             RAISE EXCEPTION 'invalid reservation transition' USING ERRCODE = '23514';
         END IF;
-        IF OLD.status = 'pending' AND NEW.status = 'confirmed' AND clock_timestamp() >= OLD.expires_at THEN
+        IF OLD.status = 'held' AND NEW.status = 'confirmed' AND clock_timestamp() >= OLD.expires_at THEN
             RAISE EXCEPTION 'reservation hold expired' USING ERRCODE = '23514';
         END IF;
-        IF OLD.status = 'pending' AND NEW.status = 'expired' AND clock_timestamp() < OLD.expires_at THEN
+        IF OLD.status = 'held' AND NEW.status = 'expired' AND clock_timestamp() < OLD.expires_at THEN
             RAISE EXCEPTION 'reservation hold has not expired' USING ERRCODE = '23514';
         END IF;
-        NEW.active_position = CASE WHEN NEW.status IN ('pending', 'confirmed', 'seated')
-                                   THEN OLD.active_position ELSE NULL END;
+        IF OLD.status = 'awaiting_transfer' AND NEW.status = 'expired'
+           AND clock_timestamp() < OLD.transfer_expires_at THEN
+            RAISE EXCEPTION 'transfer window has not expired' USING ERRCODE = '23514';
+        END IF;
+        -- The transfer window is owned by the trigger, never by a client update.
+        IF NEW.status = 'awaiting_transfer' AND OLD.status <> 'awaiting_transfer' THEN
+            NEW.transfer_expires_at = clock_timestamp() + make_interval(mins => window_minutes);
+        ELSE
+            NEW.transfer_expires_at = OLD.transfer_expires_at;
+        END IF;
+        NEW.active_position = CASE
+            WHEN NEW.status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated')
+            THEN OLD.active_position ELSE NULL END;
         RETURN NEW;
     END IF;
 
     NEW.created_at = clock_timestamp();
     NEW.expires_at = NEW.created_at + interval '15 minutes';
+    NEW.transfer_expires_at = NULL;
     IF NEW.customer_id IS NULL THEN
         IF NEW.status <> 'seated' OR NEW.deposit_piastres <> 0 THEN
             RAISE EXCEPTION 'walk-ins must be seated with no deposit' USING ERRCODE = '23514';
@@ -325,8 +371,8 @@ BEGIN
         NEW.active_position = 1;
         RETURN NEW;
     END IF;
-    IF NEW.status <> 'pending' THEN
-        RAISE EXCEPTION 'new reservations must be pending' USING ERRCODE = '23514';
+    IF NEW.status <> 'held' THEN
+        RAISE EXCEPTION 'new reservations must be held' USING ERRCODE = '23514';
     END IF;
     -- Serialize allocation per customer. The unique index also guards concurrent snapshots.
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW.tenant_id::text || ':' || NEW.customer_id::text, 0));
@@ -336,7 +382,7 @@ BEGIN
         SELECT 1 FROM reservations
         WHERE tenant_id = NEW.tenant_id
           AND customer_id = NEW.customer_id
-          AND status IN ('pending', 'confirmed', 'seated')
+          AND status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated')
           AND active_position = positions.position
     )
     ORDER BY position LIMIT 1;
@@ -426,6 +472,65 @@ CREATE UNIQUE INDEX payments_one_live_per_purpose ON payments (tenant_id, reserv
     WHERE status IN ('pending', 'paid');
 CREATE INDEX payments_by_tenant ON payments (tenant_id, id);
 
+-- Where a tenant wants a transfer deposit sent: one row per method it accepts.
+-- The guest app renders the label, the number (or InstaPay address) and the QR, and
+-- the customer pays from their own bank or wallet app — nothing is captured here.
+CREATE TABLE deposit_methods (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
+    method deposit_method NOT NULL,
+    account_label text NOT NULL CHECK (length(btrim(account_label)) > 0),
+    account_number text CHECK (account_number IS NULL OR account_number ~ '^[0-9]{6,32}$'),
+    instapay_address text CHECK (instapay_address IS NULL OR instapay_address ~ '^[^@[:space:]]+@[^@[:space:]]+$'),
+    qr_image_url text NOT NULL CHECK (qr_image_url ~ '^(https?://|/)'),
+    active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    UNIQUE (tenant_id, id),
+    UNIQUE (tenant_id, method),
+    CHECK (CASE WHEN method = 'instapay' THEN instapay_address IS NOT NULL
+                ELSE account_number IS NOT NULL END)
+);
+CREATE INDEX deposit_methods_by_tenant ON deposit_methods (tenant_id, id);
+
+-- One customer claim per reservation: the receipt the guest uploaded and the
+-- reference their bank gave them. Reception confirms it (the reservation becomes
+-- `confirmed`) or rejects it with a reason (the reservation becomes `rejected` and
+-- the table is released). Nothing on the customer side can move this to confirmed.
+CREATE TABLE deposit_transfers (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
+    reservation_id uuid NOT NULL,
+    payment_id uuid NOT NULL,
+    method deposit_method NOT NULL,
+    account_label text NOT NULL,
+    account_number text,
+    instapay_address text,
+    amount_piastres piastres NOT NULL CHECK (amount_piastres > 0),
+    transfer_reference text NOT NULL CHECK (length(btrim(transfer_reference)) BETWEEN 4 AND 64),
+    -- Either a link to a receipt the guest already hosts, or the image itself.
+    receipt_image_url text CHECK (receipt_image_url IS NULL OR receipt_image_url ~ '^(https?://|/)'),
+    receipt_image bytea CHECK (receipt_image IS NULL OR octet_length(receipt_image) BETWEEN 1 AND 2097152),
+    receipt_content_type text CHECK (receipt_content_type IS NULL
+        OR receipt_content_type IN ('image/png', 'image/jpeg', 'image/webp')),
+    status transfer_status NOT NULL DEFAULT 'awaiting_review',
+    submitted_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    reviewed_at timestamptz,
+    reviewed_by uuid,
+    rejection_reason text,
+    UNIQUE (tenant_id, id),
+    UNIQUE (tenant_id, reservation_id),
+    FOREIGN KEY (tenant_id, reservation_id) REFERENCES reservations (tenant_id, id),
+    FOREIGN KEY (tenant_id, payment_id) REFERENCES payments (tenant_id, id),
+    FOREIGN KEY (tenant_id, reviewed_by) REFERENCES staff (tenant_id, id),
+    CHECK (receipt_image_url IS NOT NULL OR receipt_image IS NOT NULL),
+    CHECK (receipt_content_type IS NULL OR receipt_image IS NOT NULL),
+    -- A decided claim always names its reviewer; a pending or expired one never does.
+    CHECK ((status IN ('confirmed', 'rejected')) = (reviewed_at IS NOT NULL)),
+    CHECK ((status = 'rejected') = (rejection_reason IS NOT NULL))
+);
+CREATE INDEX deposit_transfers_by_tenant ON deposit_transfers (tenant_id, id);
+CREATE INDEX deposit_transfers_review ON deposit_transfers (tenant_id, status, submitted_at, id);
+
 -- Wallet adapter bookkeeping, tenant-owned like everything else.
 CREATE TABLE wallet_events (
     id text PRIMARY KEY,
@@ -491,7 +596,8 @@ BEGIN
     FOREACH owned IN ARRAY ARRAY[
         'restaurants', 'branches', 'tables', 'menu_items', 'staff', 'sessions',
         'refresh_tokens', 'customers', 'reservations', 'orders', 'order_items',
-        'payments', 'wallet_events', 'wallet_actions', 'reservation_staff_actions',
+        'payments', 'deposit_methods', 'deposit_transfers',
+        'wallet_events', 'wallet_actions', 'reservation_staff_actions',
         'shifts', 'tenant_theme', 'audit_events'
     ] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', owned);

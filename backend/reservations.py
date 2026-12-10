@@ -1,3 +1,4 @@
+import os
 import secrets
 from contextlib import AsyncExitStack
 from datetime import timedelta
@@ -12,30 +13,79 @@ from .core import (
     acquire_table_lock, kitchen_topic, page, publish, release_lock, representation, reservation_topics, scope,
     token_hash, unauthorized, verify_identity,
 )
-from .models import PHONE, Booking, Mood, ReservationStatus, ReservationUpdate, SessionProof, TableMove, Timestamp, WalkIn
+from .models import (
+    DEFAULT_SITTING_MINUTES, PHONE, Booking, Mood, ReservationStatus, ReservationUpdate, SessionProof, TableMove,
+    Timestamp, WalkIn,
+)
 
 router = APIRouter(prefix="/v1", route_class=ContractRoute)
 # Every reservation read is tenant-scoped by the row level policy; the joins use the
 # composite (tenant_id, id) key so a row can never reach another tenant's parent.
+#
+# The status a client sees is the state machine, not the stored column: a `held` row
+# past its 15-minute hold, or an `awaiting_transfer` row past its transfer window, is
+# reported as `expired` before the background sweep catches up. `awaiting_review` has
+# no deadline at all, so a receptionist's screen never sees a row turn expired while
+# it is open.
 RESERVATIONS = """
 SELECT r.id, t.branch_id, r.table_id, r.customer_id,
        CASE WHEN current_setting('app.pii_key', true) IS NULL THEN NULL
             ELSE decrypt_pii(c.phone_enc) END AS customer_phone,
+       CASE WHEN current_setting('app.pii_key', true) IS NULL THEN NULL
+            ELSE decrypt_pii(c.name_enc) END AS customer_name,
        r.party_size,
        lower(r.slot) AS start_at, upper(r.slot) AS end_at,
-       CASE WHEN r.status='pending' AND r.expires_at <= clock_timestamp()
+       CASE WHEN (r.status='held' AND r.expires_at <= clock_timestamp())
+                 OR (r.status='awaiting_transfer' AND r.transfer_expires_at <= clock_timestamp())
             THEN 'expired' ELSE r.status::text END AS status,
-       r.deposit_piastres, r.expires_at, r.created_at, r.no_show
+       r.deposit_piastres, r.expires_at, r.transfer_expires_at, r.created_at, r.no_show,
+       d.id AS transfer_id, d.status::text AS transfer_status, d.method::text AS transfer_method,
+       d.transfer_reference, d.rejection_reason, d.receipt_image_url,
+       (d.receipt_image IS NOT NULL) AS transfer_has_receipt_image
 FROM reservations r
 JOIN tables t ON t.tenant_id = r.tenant_id AND t.id = r.table_id
 LEFT JOIN customers c ON c.tenant_id = r.tenant_id AND c.id = r.customer_id
+LEFT JOIN deposit_transfers d ON d.tenant_id = r.tenant_id AND d.reservation_id = r.id
 """
-ACTIVE = "r.status IN ('pending','confirmed','seated')"
+# Every state from `held` through `seated` still occupies the table. A transfer that
+# is waiting for the guest or for a receptionist therefore keeps its table, which is
+# what the spec means by "the table stays held for the slot".
+ACTIVE = "r.status IN ('held','awaiting_transfer','awaiting_review','confirmed','seated')"
+# A row only blocks a slot while it is genuinely live: a `held` row past its hold, or
+# an `awaiting_transfer` row past its transfer window, is already free for reuse even
+# if the sweeper has not written `expired` yet.
+LIVE = ("(r.status NOT IN ('held','awaiting_transfer')"
+        " OR r.expires_at > clock_timestamp()"
+        " OR COALESCE(r.transfer_expires_at > clock_timestamp(), false))")
+
+
+def sitting_minutes():
+    """How long the house holds a table for, in minutes (15..480)."""
+    try:
+        value = int(os.environ.get("DEFAULT_SITTING_MINUTES", DEFAULT_SITTING_MINUTES))
+    except (TypeError, ValueError):
+        value = DEFAULT_SITTING_MINUTES
+    return min(max(value, 15), 480)
 
 
 def reservation_json(row):
-    result = representation(row, "start_at", "end_at")
+    result = representation(
+        row, "start_at", "end_at", "customer_name", "transfer_id", "transfer_status", "transfer_method",
+        "transfer_reference", "rejection_reason", "receipt_image_url", "transfer_has_receipt_image",
+    )
     result["slot"] = {"startAt": row["start_at"], "endAt": row["end_at"]}
+    result["durationMinutes"] = int((row["end_at"] - row["start_at"]).total_seconds() // 60)
+    if row["transfer_id"]:
+        result["depositTransfer"] = {
+            "id": row["transfer_id"],
+            "status": row["transfer_status"],
+            "method": row["transfer_method"],
+            "reference": row["transfer_reference"],
+            "rejectionReason": row["rejection_reason"],
+            "receiptImageUrl": row["receipt_image_url"] or (
+                f"/v1/transfers/{row['transfer_id']}/receipt" if row["transfer_has_receipt_image"] else None
+            ),
+        }
     return result
 
 
@@ -78,11 +128,19 @@ async def clear_hold(redis, row):
 
 
 async def expire(db, *, customer=None, table=None, slot=None):
+    """Release every reservation whose window has run out.
+
+    Two windows exist and only two: the search-step hold (`held`, 15 minutes) and
+    the transfer window (`awaiting_transfer`, 30 minutes by default). Nothing selects
+    `awaiting_review`, so a claim a receptionist is looking at cannot be swept away
+    underneath them — reception decides that row, by confirming or rejecting it.
+    """
     rows = await db.fetch(
         """
         WITH due AS (
             SELECT id FROM reservations
-            WHERE status='pending' AND expires_at <= clock_timestamp()
+            WHERE ((status='held' AND expires_at <= clock_timestamp())
+                   OR (status='awaiting_transfer' AND transfer_expires_at <= clock_timestamp()))
               AND (($1::uuid IS NULL AND $2::uuid IS NULL) OR customer_id=$1
                    OR (table_id=$2 AND slot && $3::tstzrange))
             ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED
@@ -99,6 +157,12 @@ async def retire_expired(db, ids):
     from .payments import cancel_payments
 
     for reservation_id in ids:
+        # An expired reservation releases the table, so any claim still waiting for a
+        # receptionist can never be confirmed afterwards.
+        await db.execute(
+            "UPDATE deposit_transfers SET status='expired' WHERE reservation_id=$1 AND status='awaiting_review'",
+            reservation_id,
+        )
         await cancel_payments(db, reservation_id)
     return await db.fetch(RESERVATIONS + " WHERE r.id=ANY($1::uuid[])", ids)
 
@@ -106,7 +170,7 @@ async def retire_expired(db, ids):
 async def changed_reservations(redis, rows):
     topics = []
     for row in rows:
-        if row["status"] != "pending":
+        if row["status"] != "held":
             await clear_hold(redis, row)
         topics.extend(reservation_topics(row))
     await publish(redis, topics)
@@ -181,6 +245,9 @@ async def menu(branchId: UUID, request: Request):
 
 @router.get("/branches/{branchId}/availability")
 async def availability(branchId: UUID, request: Request, startAt: Timestamp, endAt: Timestamp, partySize: int, mood: Mood | None = None):
+    # Availability is a search window, so it still takes both ends. The booking form
+    # no longer asks for a duration; the client asks "what is free from 20:00 for 90
+    # minutes" using the same default the server uses.
     check_interval(startAt, endAt)
     if not 1 <= partySize <= 32767:
         invalid("Party size must be from 1 to 32767.")
@@ -193,7 +260,7 @@ async def availability(branchId: UUID, request: Request, startAt: Timestamp, end
             AND ($3::text IS NULL OR t.mood::text=$3)
             AND NOT EXISTS (
                 SELECT 1 FROM reservations r WHERE r.table_id=t.id AND {ACTIVE}
-                AND (r.status <> 'pending' OR r.expires_at > clock_timestamp())
+                AND {LIVE}
                 AND r.slot && tstzrange($4,$5,'[)')
             )
             """, (branchId, partySize, mood, startAt, endAt),
@@ -217,13 +284,15 @@ async def book(body: Booking, request: Request, response: Response):
                 if existing:
                     response.status_code = 200
                     return reservation_json(await reservation(db, existing))
-                start, end = body.slot.startAt, body.slot.endAt
+                # The sitting duration is a house default, not a customer choice.
+                start = body.slot.startAt
+                end = start + timedelta(minutes=sitting_minutes())
                 check_interval(start, end)
                 slot = asyncpg.Range(start, end)
                 await acquire_table_lock(redis, gate, owner)
                 gated = True
                 table = await db.fetchrow(
-                    """SELECT t.capacity, b.deposit_piastres FROM tables t
+                    """SELECT t.capacity, t.mood, b.deposit_piastres FROM tables t
                        JOIN branches b ON b.tenant_id=t.tenant_id AND b.id=t.branch_id
                        WHERE t.id=$1 FOR UPDATE OF t""",
                     body.tableId,
@@ -232,6 +301,8 @@ async def book(body: Booking, request: Request, response: Response):
                     missing()
                 if body.partySize > table["capacity"]:
                     invalid("Party size exceeds the table capacity.")
+                if body.mood is not None and table["mood"] != body.mood:
+                    invalid("The table does not suit the chosen mood.")
                 customer_id = await customers.ensure(db, principal["phone"])
                 await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", str(customer_id))
                 expired = await expire(db, customer=customer_id, table=body.tableId, slot=slot)
@@ -246,7 +317,7 @@ async def book(body: Booking, request: Request, response: Response):
                 if table["deposit_piastres"] == 0:
                     await db.execute("UPDATE reservations SET status='confirmed' WHERE id=$1", reservation_id)
                 row = await reservation(db, reservation_id)
-                if row["status"] == "pending":
+                if row["status"] == "held":
                     # PostgreSQL enforces intersecting intervals while this Redis lock has its own TTL.
                     if not await redis.set(hold_key(row), str(reservation_id), nx=True, ex=600):
                         # A terminal predecessor may still have an advisory key after a crash.
@@ -312,7 +383,11 @@ async def update_reservation(reservationId: UUID, body: ReservationUpdate, reque
                 return reservation_json(row)
             if row["status"] == "expired":
                 raise Problem("HOLD_EXPIRED", "The reservation hold has expired.")
-            allowed = {"cancelled": {"pending", "confirmed"}, "seated": {"confirmed"}, "completed": {"seated"}}
+            allowed = {
+                "cancelled": {"held", "awaiting_transfer", "awaiting_review", "confirmed"},
+                "seated": {"confirmed"},
+                "completed": {"seated"},
+            }
             if row["status"] not in allowed[target]:
                 raise Problem("INVALID_STATE", "The reservation cannot transition to that status.")
             if target == "cancelled":
@@ -322,6 +397,10 @@ async def update_reservation(reservationId: UUID, body: ReservationUpdate, reque
                 ):
                     raise Problem("INVALID_STATE", "An order has already progressed to the kitchen.")
                 await db.execute("UPDATE orders SET status='cancelled' WHERE reservation_id=$1 AND status='placed'", reservationId)
+                await db.execute(
+                    "UPDATE deposit_transfers SET status='expired' WHERE reservation_id=$1 AND status='awaiting_review'",
+                    reservationId,
+                )
                 await cancel_payments(db, reservationId)
             if target == "completed":
                 outstanding, credit = await settlement(db, reservationId)
@@ -364,7 +443,7 @@ async def require_seating_slot(db, table_id, party_size, capacity, slot):
     # occupancy and any booking covering now when the party is outside its slot.
     if await db.fetchval(
         f"""SELECT EXISTS(SELECT 1 FROM reservations r WHERE r.table_id=$1 AND {ACTIVE}
-            AND (r.status <> 'pending' OR r.expires_at > statement_timestamp())
+            AND {LIVE}
             AND NOT (r.slot && $2::tstzrange)
             AND (r.status='seated' OR r.slot @> statement_timestamp()))""", table_id, slot,
     ):

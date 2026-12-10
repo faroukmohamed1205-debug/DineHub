@@ -26,8 +26,9 @@ CEDAR_TABLE = "31000000-0000-4000-8000-000000000001"
 TENANT_TABLES = [
     "restaurants", "branches", "tables", "menu_items", "staff", "sessions",
     "refresh_tokens", "customers", "reservations", "orders", "order_items",
-    "payments", "wallet_events", "wallet_actions", "reservation_staff_actions",
-    "shifts", "tenant_theme", "audit_events",
+    "payments", "deposit_methods", "deposit_transfers", "wallet_events",
+    "wallet_actions", "reservation_staff_actions", "shifts", "tenant_theme",
+    "audit_events",
 ]
 
 # Each fixture booking gets a day of its own, so two fixtures can never collide on
@@ -160,9 +161,10 @@ async def test_forged_tenant_id_in_body_sees_no_foreign_data(client, monkeypatch
     token, _ = await guest_token(client, monkeypatch)
     foreign_booking, _ = await foreign_rows(CEDAR, CEDAR_TABLE)
     slot = datetime.now(UTC) + timedelta(days=20, microseconds=secrets.randbelow(500000))
+    # The guest picks a start time only; the sitting length is the house default.
     booking = {
         "tableId": "30000000-0000-4000-8000-000000000001", "partySize": 2,
-        "slot": {"startAt": slot.isoformat(), "endAt": (slot + timedelta(minutes=90)).isoformat()},
+        "slot": {"startAt": slot.isoformat()},
     }
     for field in ("tenantId", "tenant_id"):
         forged = await client.post(
@@ -341,7 +343,7 @@ async def test_platform_admin_is_the_only_cross_tenant_audit_reader(client, monk
     forged = await client.post(
         "/r/nile-table/v1/reservations",
         json={"tenantId": CEDAR, "tableId": "30000000-0000-4000-8000-000000000001", "partySize": 2,
-              "slot": {"startAt": slot.isoformat(), "endAt": (slot + timedelta(minutes=90)).isoformat()}},
+              "slot": {"startAt": slot.isoformat()}},
         headers=auth(token, uuid4()),
     )
     assert forged.status_code == 403

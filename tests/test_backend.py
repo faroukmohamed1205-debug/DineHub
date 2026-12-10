@@ -18,6 +18,8 @@ pytestmark = pytest.mark.asyncio
 BRANCH = "20000000-0000-4000-8000-000000000001"
 TABLE = "30000000-0000-4000-8000-000000000001"
 MENU = "40000000-0000-4000-8000-000000000001"
+# The sitting length the server applies when the customer only picks a start time.
+SITTING_MINUTES = 90
 
 
 @pytest_asyncio.fixture
@@ -50,12 +52,32 @@ def headers(token, key=None):
     return {"Authorization": f"Bearer {token}", **({"Idempotency-Key": str(key)} if key else {})}
 
 
-def booking_body(*, minutes=10):
+async def fresh_table(capacity=4, mood="quiet"):
+    """A table of this test's own.
+
+    A booking now occupies the server's 90-minute sitting, so tests that shared the
+    seeded table would block each other's slot and read as SLOT_UNAVAILABLE.
+    """
+    return str(await app.state.db.fetchval(
+        "INSERT INTO tables(branch_id,label,capacity,mood) VALUES($1,$2,$3,$4) RETURNING id",
+        UUID(BRANCH), f"Suite {uuid4()}", capacity, mood,
+    ))
+
+
+def booking_body(*, minutes=10, tableId=TABLE):
     # Unique timestamps let concurrent and repeated test runs share a disposable DB.
+    # The customer picks a start time only: the sitting length is the server's default.
     start = datetime.now(UTC) + timedelta(minutes=minutes, microseconds=secrets.randbelow(500000))
+    return {"tableId": tableId, "partySize": 2, "slot": {"startAt": start.isoformat()}}
+
+
+def search_window(body):
+    """The availability query still asks for a window; the app derives it the same way."""
+    start = datetime.fromisoformat(body["slot"]["startAt"])
     return {
-        "tableId": TABLE, "partySize": 2,
-        "slot": {"startAt": start.isoformat(), "endAt": (start + timedelta(milliseconds=1)).isoformat()},
+        "startAt": body["slot"]["startAt"],
+        "endAt": (start + timedelta(minutes=SITTING_MINUTES)).isoformat(),
+        "partySize": 2,
     }
 
 
@@ -74,8 +96,12 @@ async def test_concurrent_booking_allows_exactly_one(client):
     winner = next(index for index, response in enumerate(responses) if response.status_code == 201)
     assert responses[1 - winner].json()["error"]["code"] == "SLOT_UNAVAILABLE"
     payload = responses[winner].json()
+    assert payload["status"] == "held"
+    assert payload["durationMinutes"] == SITTING_MINUTES
     row = await app.state.db.fetchrow("SELECT id,expires_at-created_at AS duration FROM reservations WHERE id=$1", UUID(payload["id"]))
     assert row["duration"] == timedelta(minutes=15)
+    # The Redis hold covers the slot the server actually wrote, not the one the
+    # client implied, so the key is read back from the response.
     hold = f"dinehub:hold:{TABLE}:{payload['slot']['startAt']}:{payload['slot']['endAt']}"
     assert 590 < await app.state.redis.ttl(hold) <= 600
 
@@ -87,13 +113,14 @@ async def test_concurrent_booking_allows_exactly_one(client):
 
 async def test_cash_booking_through_kitchen_and_checkout(client):
     customer, manager = await session(), await session(staff=True)
-    body = booking_body(minutes=8)
+    table = await fresh_table()
+    body = booking_body(minutes=8, tableId=table)
     reserved = await client.post("/v1/reservations", json=body, headers=headers(customer, uuid4()))
     assert reserved.status_code == 201, reserved.text
     booking = reserved.json()
     path = f"/v1/reservations/{booking['id']}"
-    room = await client.get(f"/v1/branches/{BRANCH}/availability", params={**body["slot"], "partySize": 2})
-    assert room.status_code == 200 and TABLE not in {row["id"] for row in room.json()["items"]}
+    room = await client.get(f"/v1/branches/{BRANCH}/availability", params=search_window(body))
+    assert room.status_code == 200 and table not in {row["id"] for row in room.json()["items"]}
     deposit = await client.post(path + "/payments", json={"purpose": "deposit", "method": "cash"}, headers=headers(manager, uuid4()))
     assert deposit.status_code == 201 and deposit.json()["amountPiastres"] == booking["depositPiastres"], deposit.text
     view = await client.get(path, headers=headers(customer))
@@ -121,7 +148,8 @@ async def test_signed_wallet_callback_confirms_once(client, monkeypatch):
     secret = secrets.token_hex(32)
     monkeypatch.setenv("WALLET_WEBHOOK_SECRET", secret)
     customer = await session()
-    booked = await client.post("/v1/reservations", json=booking_body(minutes=12), headers=headers(customer, uuid4()))
+    table = await fresh_table()
+    booked = await client.post("/v1/reservations", json=booking_body(minutes=12, tableId=table), headers=headers(customer, uuid4()))
     assert booked.status_code == 201, booked.text
     path = f"/v1/reservations/{booked.json()['id']}"
     payment = await client.post(path + "/payments", json={"purpose": "deposit", "method": "wallet"}, headers=headers(customer, uuid4()))
@@ -156,19 +184,29 @@ async def test_public_pagination_and_strict_inputs(client):
         await client.request("GET", path, json={}),
         await client.get(path + "?cursor=bad"),
         await client.post("/v1/sessions", json={"identityToken": "invalid", "extra": "invalid"}),
+        # A customer no longer names the end of the slot: the field is refused.
+        await client.post(
+            "/v1/reservations",
+            json={"tableId": TABLE, "partySize": 2, "slot": {"startAt": (datetime.now(UTC) + timedelta(minutes=9)).isoformat(), "endAt": (datetime.now(UTC) + timedelta(minutes=99)).isoformat()}},
+            headers=headers(await session(), uuid4()),
+        ),
     ):
         assert invalid_request.status_code == 400 and invalid_request.json()["error"]["code"] == "INVALID_REQUEST"
 
 
 async def test_capacity_limit_and_background_expiry(client):
+    # A sitting is a fixed 90 minutes now, so the four attempts sit in separate
+    # windows on their own table: the fourth is refused by the three-active cap,
+    # not by an overlap with one of the first three.
+    table = await fresh_table()
     customer = await session()
     results = []
-    for minutes in (30, 35, 40, 45):
+    for minutes in (30, 130, 230, 330):
         response = await client.post(
-            "/v1/reservations", json=booking_body(minutes=minutes), headers=headers(customer, uuid4()),
+            "/v1/reservations", json=booking_body(minutes=minutes, tableId=table), headers=headers(customer, uuid4()),
         )
         results.append(response)
-    assert [result.status_code for result in results] == [201, 201, 201, 409]
+    assert [result.status_code for result in results] == [201, 201, 201, 409], [result.text for result in results]
     assert results[-1].json()["error"]["code"] == "ACTIVE_RESERVATION_LIMIT"
     booking_id = UUID(results[0].json()["id"])
 
@@ -184,7 +222,9 @@ async def test_capacity_limit_and_background_expiry(client):
     async with asyncio.timeout(10):
         while await app.state.db.fetchval("SELECT status FROM reservations WHERE id=$1", booking_id) != "expired":
             await asyncio.sleep(0.1)
-    retry = await client.post("/v1/reservations", json=booking_body(minutes=45), headers=headers(customer, uuid4()))
+    retry = await client.post(
+        "/v1/reservations", json=booking_body(minutes=30, tableId=table), headers=headers(customer, uuid4()),
+    )
     assert retry.status_code == 201, retry.text
 
 
@@ -277,8 +317,9 @@ async def test_concurrent_table_moves_allow_exactly_one(client):
 
 async def test_order_item_progress_and_eta_then_no_show(client):
     customer, manager = await session(), await session(staff=True)
+    table = await fresh_table()
     booking_result = await client.post(
-        "/v1/reservations", json=booking_body(minutes=6), headers=headers(customer, uuid4()),
+        "/v1/reservations", json=booking_body(minutes=6, tableId=table), headers=headers(customer, uuid4()),
     )
     assert booking_result.status_code == 201, booking_result.text
     booking = booking_result.json()

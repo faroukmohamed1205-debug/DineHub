@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Branch, list, Restaurant, Slot, Table, availability, Mood, moods, digits, money, slotLabel } from './api';
+import { Branch, list, Restaurant, Slot, Table, availability, Mood, moods, digits, money, slotLabel, DEFAULT_SITTING_MINUTES } from './api';
 import { useRead } from './hooks';
 import { Button, Card, Copy, Input, Loading, Row } from './ui';
 
@@ -50,23 +50,29 @@ export function Tables({ branch, initial, choose }: { branch: Branch; initial?: 
   const initialTime = localFormat(branch.timeZone).format(initial ? Date.parse(initial.slot.startAt) : Date.now() + 60 * 60_000);
   const [when, setWhen] = useState(initialTime);
   const [party, setParty] = useState(String(initial?.partySize ?? 2));
-  const [minutes, setMinutes] = useState(String(initial ? (Date.parse(initial.slot.endAt) - Date.parse(initial.slot.startAt)) / 60_000 : 60));
   const [search, setSearch] = useState<Search | undefined>(initial);
   const [mood, setMood] = useState<Mood | undefined>(initial?.mood);
   const [error, setError] = useState<string>();
   function submit(selectedMood: Mood | undefined) {
     setMood(selectedMood);
     const startAt = readLocal(digits(when.trim()), branch.timeZone);
-    const duration = Number(digits(minutes));
     const partySize = Number(digits(party));
-    if (!Number.isFinite(startAt) || startAt <= Date.now() || !Number.isInteger(duration) || duration < 1 || duration > 1440 ||
-      !Number.isInteger(partySize) || partySize < 1 || partySize > 32767) {
-      setError('اختار معاد في المستقبل، وعدد أشخاص صحيح، ومدة من دقيقة ليوم.');
+    if (!Number.isFinite(startAt) || startAt <= Date.now() || !Number.isInteger(partySize) || partySize < 1 || partySize > 32767) {
+      setError('اختار معاد في المستقبل، وعدد أشخاص صحيح.');
       setSearch(undefined);
       return;
     }
     setError(undefined);
-    setSearch({ slot: { startAt: new Date(startAt).toISOString(), endAt: new Date(startAt + duration * 60_000).toISOString() }, partySize, mood: selectedMood });
+    // The guest picks the start. The house fixes how long the table is held, so the
+    // search asks availability for exactly the window the server will write.
+    setSearch({
+      slot: {
+        startAt: new Date(startAt).toISOString(),
+        endAt: new Date(startAt + DEFAULT_SITTING_MINUTES * 60_000).toISOString(),
+      },
+      partySize,
+      mood: selectedMood,
+    });
   }
   return <>
     <Copy tone="title">احجز حسب مزاجك</Copy>
@@ -74,7 +80,7 @@ export function Tables({ branch, initial, choose }: { branch: Branch; initial?: 
     <Card>
       <Input label="المعاد بتوقيت الفرع (سنة-شهر-يوم ساعة:دقيقة)" value={when} onChangeText={setWhen} />
       <Input label="عدد الأشخاص" value={party} onChangeText={setParty} keyboardType="number-pad" />
-      <Input label="مدة القعدة بالدقايق" value={minutes} onChangeText={setMinutes} keyboardType="number-pad" />
+      <Copy tone="muted">مدة القعدة بتتحدد عندنا تلقائيًا. اختار المعاد وعدد الأشخاص والجو اللي يناسبك.</Copy>
       <Copy tone="heading">تحب تقعد في جو إيه؟</Copy>
       <Row>
         <Button label="الكل" selected={!mood} onPress={() => submit(undefined)} secondary />

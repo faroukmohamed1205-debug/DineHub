@@ -21,13 +21,17 @@ type Screen =
   | { name: 'booking' | 'preorder'; reservation: Reservation };
 
 const storageKey = 'customer-session';
+// The app only owns the search-step hold. Once the guest starts a transfer the
+// reservation is theirs to finish inside the transfer window, and while reception
+// reviews the claim there is no deadline at all — so only a `held` row is ever
+// released from here.
 function useHoldRelease(token: string | undefined, onUnauthorized: () => void) {
   const [now, setNow] = useState(Date.now);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const pending = useRef(new Map<string, Reservation>());
   const settled = useRef(new Set<string>());
   const track = useCallback((reservation: Reservation) => {
-    if (reservation.status === 'pending') {
+    if (reservation.status === 'held') {
       if (!settled.current.has(reservation.id)) pending.current.set(reservation.id, reservation);
     } else {
       settled.current.add(reservation.id);
@@ -51,7 +55,7 @@ function useHoldRelease(token: string | undefined, onUnauthorized: () => void) {
       if (syncing) return;
       syncing = true;
       try {
-        const reservations = await list<Reservation>('/v1/reservations?status=pending', options);
+        const reservations = await list<Reservation>('/v1/reservations?status=held', options);
         if (!controller.signal.aborted) reservations.forEach(track);
       } catch (error) {
         if (!controller.signal.aborted && error instanceof ApiError && error.code === 'UNAUTHENTICATED') onUnauthorized();
@@ -65,7 +69,7 @@ function useHoldRelease(token: string | undefined, onUnauthorized: () => void) {
       try {
         const current = await request<Reservation>(path, options);
         if (controller.signal.aborted) return;
-        track(current.status === 'pending' ? await request<Reservation>(path, {
+        track(current.status === 'held' ? await request<Reservation>(path, {
           ...options, method: 'PATCH', body: { status: 'cancelled' },
         }) : current);
       } catch (error) {
@@ -197,7 +201,14 @@ function CustomerApp() {
       push({ name: 'login', next: detail });
       return;
     }
-    const body = { tableId: detail.table.id, partySize: detail.search.partySize, slot: detail.search.slot };
+    // Date, time, party size and mood — the sitting length is the house's call, so
+    // the body carries only the start of the slot.
+    const body = {
+      tableId: detail.table.id,
+      partySize: detail.search.partySize,
+      slot: { startAt: detail.search.slot.startAt },
+      mood: detail.search.mood,
+    };
     const fingerprint = token + JSON.stringify(body);
     void booking.run(async () => {
       const key = keys.current.get(fingerprint) ?? randomUUID();

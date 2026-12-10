@@ -6,6 +6,11 @@ resolved tenant on the connection, so the row level policies in ``db/schema.sql`
 restrict every statement to that tenant. The helpers below key rows by the
 composite ``(tenant_id, id)`` pair instead of letting each endpoint filter by
 ``id`` alone.
+
+The same transaction also publishes the two booking windows the trigger in
+``db/schema.sql`` reads: a reservation that enters ``awaiting_transfer`` is
+stamped ``app.transfer_window_minutes`` minutes ahead, and no request body can
+change that number.
 """
 import os
 import re
@@ -15,14 +20,33 @@ APP_ROLE = "dinehub_app"
 MIGRATION_ROLE = "dinehub_migrator"
 DEVELOPMENT_PII_KEY = "dinehub-development-pii-key"
 
+# How long a guest who chose a transfer deposit has to claim it. The search-step
+# hold (15 minutes) is unchanged and lives in the trigger; this window is longer
+# because the guest has to leave the app, send money from their bank and come back.
+DEFAULT_TRANSFER_WINDOW_MINUTES = 30
+
 # Fixed internal table names; anything else is a programming error, never input.
 TENANT_TABLES = frozenset({
     "restaurants", "branches", "tables", "menu_items", "staff", "sessions",
     "refresh_tokens", "customers", "reservations", "orders", "order_items",
-    "payments", "wallet_events", "wallet_actions", "reservation_staff_actions",
-    "shifts", "tenant_theme", "audit_events",
+    "payments", "deposit_methods", "deposit_transfers", "wallet_events",
+    "wallet_actions", "reservation_staff_actions", "shifts", "tenant_theme",
+    "audit_events",
 })
 IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def _minutes(name, default):
+    try:
+        value = int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        value = default
+    return min(max(value, 1), 1440)
+
+
+def transfer_window_minutes():
+    """The length of the transfer window, in minutes (1..1440)."""
+    return _minutes("TRANSFER_WINDOW_MINUTES", DEFAULT_TRANSFER_WINDOW_MINUTES)
 
 
 def pii_key():
@@ -62,6 +86,10 @@ class TenantRepository:
                 await db.execute(f"SET LOCAL ROLE {APP_ROLE}")
                 await db.execute("SELECT set_config('app.tenant_id', $1, true)", str(self.tenant.id))
                 await db.execute("SELECT set_config('app.pii_key', $1, true)", pii_key())
+                await db.execute(
+                    "SELECT set_config('app.transfer_window_minutes', $1, true)",
+                    str(transfer_window_minutes()),
+                )
                 if platform:
                     await db.execute("SELECT set_config('app.platform', 'on', true)")
                 yield db
