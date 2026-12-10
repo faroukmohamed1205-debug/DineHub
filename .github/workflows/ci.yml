@@ -62,43 +62,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/schema.sql
           psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/seed.sql
       - name: Run backend tests
-        run: |
-          status=0
-          python -m pytest tests -q --tb=short > pytest-output.log 2>&1 || status=$?
-          if [ "$status" -ne 0 ]; then
-            grep -E "^(FAILED|ERROR) |^E " pytest-output.log | head -n 12 | while IFS= read -r line; do
-              echo "::error ::$line"
-            done
-          fi
-          tail -n 250 pytest-output.log
-          exit "$status"
-      - name: Diagnose demo route registration
-        if: always()
-        run: |
-          python - > diag.log 2>&1 <<'PY'
-          import importlib, os, sys
-          os.environ["DEV_AUTH"] = "1"
-          import backend.main as main
-          before_id = id(main.app)
-          print("A before_n:", len(main.app.routes), "same_list:", main.app.routes is main.app.router.routes, "id:", before_id)
-          import backend.reservations as rr
-          print("B reservations_routes_before:", len(rr.router.routes))
-          module = importlib.reload(main)
-          print("C after_n:", len(module.app.routes), "changed_app:", id(module.app) != before_id, "same_list:", module.app.routes is module.app.router.routes)
-          print("D after_first12:", [(type(r).__name__, getattr(r, "path", None)) for r in module.app.routes][:12])
-          print("E reservations_routes_after:", len(rr.router.routes))
-          import backend.demo as dd
-          print("F demo_routes:", [getattr(r, "path", None) for r in dd.router.routes])
-          module.app.include_router(dd.router)
-          print("G after_manual_include_n:", len(module.app.routes))
-          import fastapi, starlette
-          print("H versions:", fastapi.__version__, starlette.__version__)
-          PY
-          head -n 9 diag.log | while IFS= read -r line; do
-            echo "::error ::$line"
-          done
-          cat diag.log
-          exit 1
+        run: python -m pytest tests -q
 
   mobile:
     name: Mobile app checks
