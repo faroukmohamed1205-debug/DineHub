@@ -96,13 +96,21 @@ def compose_config(tmp_path):
     env_file = tmp_path / "empty.env"
     env_file.touch()
 
-    def render(secrets):
+    def render(overrides):
+        # A None value removes the setting from the environment entirely, so both
+        # "unset" and "empty" can be exercised for any required setting.
+        rendered = {**env, "DINEHUB_ENV": "development", "DINEHUB_DOMAIN": "example.test",
+                    **COMPOSE_PASSWORDS}
+        for setting, value in overrides.items():
+            if value is None:
+                rendered.pop(setting, None)
+            else:
+                rendered[setting] = value
         return subprocess.run(
             [docker, "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose.prod.yml"),
              "config", "--format", "json"],
             cwd=ROOT,
-            env={**env, "DINEHUB_ENV": "development", "DINEHUB_DOMAIN": "example.test",
-                 **COMPOSE_PASSWORDS, **secrets},
+            env=rendered,
             capture_output=True,
             text=True,
             timeout=30,
@@ -120,7 +128,8 @@ def test_compose_passes_production_secrets_to_api(compose_config):
         if api_env.get(setting) != expected:
             pytest.fail(f"Production Compose did not pass {setting} correctly to the API.")
     # The API connects as the runtime login, never as the administrator.
-    for setting, expected in {"PGUSER": "dinehub_api", "PGPASSWORD": COMPOSE_PASSWORDS["POSTGRES_API_PASSWORD"]}.items():
+    runtime = {"PGUSER": "dinehub_api", "PGPASSWORD": COMPOSE_PASSWORDS["POSTGRES_API_PASSWORD"]}
+    for setting, expected in runtime.items():
         if api_env.get(setting) != expected:
             pytest.fail(f"Production Compose did not pass {setting} correctly to the API.")
 
@@ -129,10 +138,7 @@ def test_compose_passes_production_secrets_to_api(compose_config):
 @pytest.mark.parametrize("case", ["missing", "empty"])
 def test_compose_requires_each_production_secret(compose_config, setting, case):
     settings = TEST_SECRETS.copy()
-    if case == "missing":
-        del settings[setting]
-    else:
-        settings[setting] = ""
+    settings[setting] = "" if case == "empty" else None
     result = compose_config(settings)
     if result.returncode == 0 or f"{setting} is required" not in result.stderr:
         pytest.fail(f"Production Compose did not reject the {case} {setting} setting.")
@@ -140,11 +146,7 @@ def test_compose_requires_each_production_secret(compose_config, setting, case):
 
 @pytest.mark.parametrize("case", ["missing", "empty"])
 def test_compose_requires_the_runtime_database_password(compose_config, case):
-    settings = {**TEST_SECRETS}
-    if case == "missing":
-        settings["POSTGRES_API_PASSWORD"] = ""
-    else:
-        settings["POSTGRES_API_PASSWORD"] = ""
+    settings = {**TEST_SECRETS, "POSTGRES_API_PASSWORD": "" if case == "empty" else None}
     result = compose_config(settings)
     if result.returncode == 0 or "POSTGRES_API_PASSWORD" not in result.stderr:
         pytest.fail(f"Production Compose did not reject the {case} POSTGRES_API_PASSWORD setting.")
