@@ -1,11 +1,13 @@
+import { useGuestCopy } from './guestCopy';
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useRef, useState } from 'react';
 import { Image, Linking } from 'react-native';
 import {
-  apiOrigin, deadline, demo, DepositAttempt, DepositMethod, DepositMethodType, list, MenuItem, message, money,
-  Order, Payment, request, Reservation, slotLabel,
+  apiOrigin, deadline, demo, DepositAttempt, DepositMethod, DepositMethodType, list, menuCopy, MenuItem, message,
+  Order, Payment, request, Reservation,
 } from './api';
 import { LoadState } from './Discovery';
+import { useTheme } from './theme';
 import { useRead } from './hooks';
 import { Button, Card, Copy, Input, Row } from './ui';
 
@@ -21,8 +23,7 @@ const statusLabels: Record<Reservation['status'], string> = {
   rejected: 'التحويل اترفض',
 };
 const orderLabels = { placed: 'اتسجل', preparing: 'بيتحضّر', ready: 'جاهز', served: 'اتقدّم', cancelled: 'اتلغى' };
-const egyptianNumber = new Intl.NumberFormat('ar-EG', { minimumIntegerDigits: 2, useGrouping: false });
-const clock = (seconds: number) => egyptianNumber.format(Math.floor(seconds / 60)) + ':' + egyptianNumber.format(seconds % 60);
+
 // The tenant's QR may be an absolute URL or a path on our own API origin.
 const qrUri = (url: string) => /^https?:\/\//i.test(url) ? url : (apiOrigin ?? '').replace(/\/$/, '') + url;
 export function useAction() {
@@ -47,18 +48,19 @@ export function useAction() {
 }
 
 export function MyReservations({ token, choose }: { token: string; choose: (reservation: Reservation) => void }) {
+  const { en, t, price, slot } = useGuestCopy();
   const load = useCallback((signal: AbortSignal) => list<Reservation>('/v1/reservations', { token, signal }), [token]);
   const { data, error, refresh } = useRead(load, 10000);
   return <>
-    <Copy tone="title">حجوزاتي</Copy>
-    {!data ? <LoadState error={error} refresh={refresh} /> : data.length === 0 ? <Copy>لسه معندكش حجوزات.</Copy> :
+    <Copy tone="title">{t('حجوزاتي')}</Copy>
+    {!data ? <LoadState error={error} refresh={refresh} /> : data.length === 0 ? <Copy>{t('لسه معندكش حجوزات.')}</Copy> :
       data.map(reservation => <Card key={reservation.id}>
-        <Copy tone="heading">{statusLabels[reservation.status]}</Copy>
-        <Copy>{slotLabel(reservation.slot)} · {reservation.partySize} أشخاص</Copy>
-        <Copy>مقدّم الحجز: {money(reservation.depositPiastres)}</Copy>
+        <Copy tone="heading">{t(statusLabels[reservation.status])}</Copy>
+        <Copy>{slot(reservation.slot)} · {reservation.partySize} {en ? 'guests' : 'أشخاص'}</Copy>
+        <Copy>{en ? 'Deposit: ' : 'مقدّم الحجز: '}{price(reservation.depositPiastres)}</Copy>
         {reservation.status === 'rejected' && !!reservation.depositTransfer?.rejectionReason &&
-          <Copy tone="error">سبب الرفض: {reservation.depositTransfer.rejectionReason}</Copy>}
-        <Button label="تفاصيل الحجز" onPress={() => choose(reservation)} secondary />
+          <Copy tone="error">{en ? 'Reason: ' : 'سبب الرفض: '}{reservation.depositTransfer.rejectionReason}</Copy>}
+        <Button label={t('تفاصيل الحجز')} onPress={() => choose(reservation)} secondary />
       </Card>)}
   </>;
 }
@@ -67,6 +69,9 @@ export function Booking({ initial, token, now, menu, track, releaseError }: {
   initial: Reservation; token: string; now: number; menu: (reservation: Reservation) => void;
   track: (reservation: Reservation) => void; releaseError?: string;
 }) {
+  const { en, t, price, slot } = useGuestCopy();
+  const number = new Intl.NumberFormat(en ? 'en-EG' : 'ar-EG', { minimumIntegerDigits: 2, useGrouping: false });
+  const clock = (seconds: number) => number.format(Math.floor(seconds / 60)) + ':' + number.format(seconds % 60);
   const path = '/v1/reservations/' + initial.id;
   const load = useCallback((signal: AbortSignal) => request<Reservation>(path, { token, signal }), [path, token]);
   const result = useRead(load, 3500);
@@ -158,80 +163,84 @@ export function Booking({ initial, token, now, menu, track, releaseError }: {
   }
   const cancellable = held || transferring ? seconds > 0 : ['awaiting_review', 'confirmed'].includes(reservation.status);
   return <>
-    <Copy tone="title">تفاصيل الحجز</Copy>
+    <Copy tone="title">{t('تفاصيل الحجز')}</Copy>
     <Card>
-      <Copy tone="heading">{statusLabels[reservation.status]}</Copy>
-      <Copy>{slotLabel(reservation.slot)} · {reservation.partySize} أشخاص</Copy>
-      <Copy>مدة القعدة: {egyptianNumber.format(reservation.durationMinutes)} دقيقة</Copy>
-      <Copy>مقدّم الحجز: {money(reservation.depositPiastres)}</Copy>
+      <Copy tone="heading">{t(statusLabels[reservation.status])}</Copy>
+      <Copy>{slot(reservation.slot)} · {reservation.partySize} {en ? 'guests' : 'أشخاص'}</Copy>
+      <Copy>{en ? 'Sitting length: ' : 'مدة القعدة: '}{number.format(reservation.durationMinutes)} {en ? 'minutes' : 'دقيقة'}</Copy>
+      <Copy>{en ? 'Deposit: ' : 'مقدّم الحجز: '}{price(reservation.depositPiastres)}</Copy>
     </Card>
     {held && <Card>
-      <Copy tone="heading">{seconds ? 'الوقت الباقي لتأكيد الحجز' : 'مهلة الحجز خلصت'}</Copy>
+      <Copy tone="heading">{seconds ? t('الوقت الباقي لتأكيد الحجز') : t('مهلة الحجز خلصت')}</Copy>
       {seconds > 0 ? <>
         <Copy tone="title">{clock(seconds)}</Copy>
-        {demo ? <Copy>ادفع المقدّم نقدًا عند الاستقبال، وبعد تأكيده تقدر تطلب من المنيو.</Copy> : <>
-          <Copy tone="muted">اختار طريقة دفع المقدّم: المحفظة أو تحويل على حساب المطعم.</Copy>
+        {demo ? <Copy>{t('ادفع المقدّم نقدًا عند الاستقبال، وبعد تأكيده تقدر تطلب من المنيو.')}</Copy> : <>
+          <Copy tone="muted">{t('اختار طريقة دفع المقدّم: المحفظة أو تحويل على حساب المطعم.')}</Copy>
           {deposit?.status === 'pending' && deposit.checkoutUrl ?
-            <Button label="افتح صفحة الدفع" onPress={checkout} disabled={action.busy} /> :
-            deposit?.status === 'pending' && attempt?.method === 'transfer' ? <Copy>جاري تجهيز التحويل…</Copy> :
-            deposit?.status === 'paid' ? <Copy>تم الدفع. جاري تحديث الحجز…</Copy> : <>
-              <Button label="ادفع المقدّم بالمحفظة" onPress={() => createPayment('wallet')} disabled={action.busy || !payments.data} />
-              <Button label="حوّل المقدّم على حساب المطعم" onPress={() => createPayment('transfer')} disabled={action.busy || !payments.data} secondary />
+            <Button label={t('افتح صفحة الدفع')} onPress={checkout} disabled={action.busy} /> :
+            deposit?.status === 'pending' && attempt?.method === 'transfer' ? <Copy>{t('جاري تجهيز التحويل…')}</Copy> :
+            deposit?.status === 'paid' ? <Copy>{t('تم الدفع. جاري تحديث الحجز…')}</Copy> : <>
+              <Button label={t('ادفع المقدّم بالمحفظة')} onPress={() => createPayment('wallet')} disabled={action.busy || !payments.data} />
+              <Button label={t('حوّل المقدّم على حساب المطعم')} onPress={() => createPayment('transfer')} disabled={action.busy || !payments.data} secondary />
             </>}
         </>}
         {payments.error && <LoadState error={payments.error} refresh={payments.refresh} />}
-      </> : <Copy tone="muted">جاري تحديث الحجز وإتاحة الترابيزة.</Copy>}
-      {releaseError && seconds === 0 && <Copy tone="error">{releaseError}</Copy>}
+      </> : <Copy tone="muted">{t('جاري تحديث الحجز وإتاحة الترابيزة.')}</Copy>}
+      {releaseError && seconds === 0 && <Copy tone="error">{t(releaseError)}</Copy>}
     </Card>}
     {transferring && <Card>
-      <Copy tone="heading">{seconds ? 'حوّل المقدّم وسجّل الإيصال' : 'مهلة التحويل خلصت'}</Copy>
+      <Copy tone="heading">{seconds ? t('حوّل المقدّم وسجّل الإيصال') : t('مهلة التحويل خلصت')}</Copy>
       {seconds > 0 ? <>
         <Copy tone="title">{clock(seconds)}</Copy>
-        <Copy>حوّل {money(reservation.depositPiastres)} على الحساب اللي يناسبك، وبعدها سجّل رقم العملية وحط لينك صورة الإيصال.</Copy>
+        <Copy>{en
+          ? `Transfer ${price(reservation.depositPiastres)}, then submit the bank reference and receipt image link.`
+          : `حوّل ${price(reservation.depositPiastres)} على الحساب اللي يناسبك، وبعدها سجّل رقم العملية وحط لينك صورة الإيصال.`}</Copy>
         {!methods.data ? <LoadState error={methods.error} refresh={methods.refresh} /> :
-          methods.data.length === 0 ? <Copy tone="error">المطعم لسه مضبطش حسابات التحويل. كلم الاستقبال.</Copy> :
+          methods.data.length === 0 ? <Copy tone="error">{t('المطعم لسه مضبطش حسابات التحويل. كلم الاستقبال.')}</Copy> :
           methods.data.map(item => <Card key={item.method}>
             <Copy tone="heading">{item.accountLabel}</Copy>
             <Copy>{item.method === 'instapay' ? item.instapayAddress : item.accountNumber}</Copy>
             {!!item.qrImageUrl && <Image accessibilityLabel={'QR ' + item.accountLabel} source={{ uri: qrUri(item.qrImageUrl) }}
               style={{ width: 160, height: 160, borderRadius: 12 }} />}
             {!!item.qrImageUrl && /^https:\/\//i.test(qrUri(item.qrImageUrl)) &&
-              <Button label="افتح صورة الـQR" onPress={() => void Linking.openURL(qrUri(item.qrImageUrl))} secondary />}
-            <Button label={method === item.method ? 'الطريقة المختارة' : 'اختار الطريقة دي'}
+              <Button label={t('افتح صورة الـQR')} onPress={() => void Linking.openURL(qrUri(item.qrImageUrl))} secondary />}
+            <Button label={method === item.method ? t('الطريقة المختارة') : t('اختار الطريقة دي')}
               selected={method === item.method} onPress={() => setMethod(item.method)} secondary />
           </Card>)}
-        <Input label="رقم العملية أو المرجع من البنك" value={reference} onChangeText={setReference} />
-        <Input label="لينك صورة الإيصال (https://…)" value={receipt} onChangeText={setReceipt} />
-        <Copy tone="muted">التطبيق بيبعت لينك الصورة. لو الإيصال على تليفونك ارفعه على أي مساحة صور وانسخ اللينك.</Copy>
-        {(formError || claim.error) && <Copy tone="error">{formError ?? claim.error}</Copy>}
-        <Button label={claim.busy ? 'جاري التسجيل…' : 'سجّل التحويل'}
+        <Input label={t('رقم العملية أو المرجع من البنك')} value={reference} onChangeText={setReference} />
+        <Input label={t('لينك صورة الإيصال (https://…)')} value={receipt} onChangeText={setReceipt} />
+        <Copy tone="muted">{t('التطبيق بيبعت لينك الصورة. لو الإيصال على تليفونك ارفعه على أي مساحة صور وانسخ اللينك.')}</Copy>
+        {(formError || claim.error) && <Copy tone="error">{t(formError ?? claim.error)}</Copy>}
+        <Button label={claim.busy ? t('جاري التسجيل…') : t('سجّل التحويل')}
           disabled={claim.busy || !method || !deposit} onPress={submitTransfer} />
-        {!deposit && <Copy tone="muted">مفيش دفعة تحويل مفتوحة للحجز ده. ارجع للخطوة اللي قبلها واختار التحويل تاني.</Copy>}
-      </> : <Copy tone="muted">مهلة التحويل خلصت والترابيزة اتسابت. احجز من جديد.</Copy>}
+        {!deposit && <Copy tone="muted">{t('مفيش دفعة تحويل مفتوحة للحجز ده. ارجع للخطوة اللي قبلها واختار التحويل تاني.')}</Copy>}
+      </> : <Copy tone="muted">{t('مهلة التحويل خلصت والترابيزة اتسابت. احجز من جديد.')}</Copy>}
     </Card>}
     {reservation.status === 'awaiting_review' && <Card>
-      <Copy tone="heading">بيتم مراجعة التحويل في الاستقبال</Copy>
-      <Copy tone="muted">الاستقبال بيراجع الإيصال ورقم العملية. الترابيزة محجوزة لك لحد ما يخلص المراجعة، ومفيش مهلة بتخلص في الوقت ده.</Copy>
-      {!!reservation.depositTransfer?.reference && <Copy>الرقم المرجعي: {reservation.depositTransfer.reference}</Copy>}
+      <Copy tone="heading">{t('بيتم مراجعة التحويل في الاستقبال')}</Copy>
+      <Copy tone="muted">{t('الاستقبال بيراجع الإيصال ورقم العملية. الترابيزة محجوزة لك لحد ما يخلص المراجعة، ومفيش مهلة بتخلص في الوقت ده.')}</Copy>
+      {!!reservation.depositTransfer?.reference && <Copy>{en ? 'Reference: ' : 'الرقم المرجعي: '}{reservation.depositTransfer.reference}</Copy>}
     </Card>}
     {reservation.status === 'rejected' && <Card>
-      <Copy tone="heading">التحويل اترفض</Copy>
-      <Copy tone="error">{reservation.depositTransfer?.rejectionReason ?? 'الاستقبال رفض التحويل.'}</Copy>
-      <Copy tone="muted">الترابيزة اتسابت وممكن تحجز من جديد.</Copy>
+      <Copy tone="heading">{t('التحويل اترفض')}</Copy>
+      <Copy tone="error">{reservation.depositTransfer?.rejectionReason ?? t('الاستقبال رفض التحويل.')}</Copy>
+      <Copy tone="muted">{t('الترابيزة اتسابت وممكن تحجز من جديد.')}</Copy>
     </Card>}
     {result.error && <LoadState error={result.error} refresh={result.refresh} />}
-    {action.error && <Copy tone="error">{action.error}</Copy>}
+    {action.error && <Copy tone="error">{t(action.error)}</Copy>}
     {(reservation.status === 'confirmed' || reservation.status === 'seated') &&
-      <Button label="المنيو والطلب المسبق" onPress={() => menu(reservation)} />}
+      <Button label={t('المنيو والطلب المسبق')} onPress={() => menu(reservation)} />}
     {cancellable &&
-      (confirm ? <Card><Copy>متأكد إنك عايز تلغي الحجز؟</Copy><Row>
-        <Button label="أيوه، الغِ الحجز" onPress={cancel} disabled={action.busy} />
-        <Button label="رجوع" onPress={() => setConfirm(false)} disabled={action.busy} secondary />
-      </Row></Card> : <Button label="إلغاء الحجز" onPress={() => setConfirm(true)} disabled={action.busy} secondary />)}
+      (confirm ? <Card><Copy>{t('متأكد إنك عايز تلغي الحجز؟')}</Copy><Row>
+        <Button label={t('أيوه، الغِ الحجز')} onPress={cancel} disabled={action.busy} />
+        <Button label={t('رجوع')} onPress={() => setConfirm(false)} disabled={action.busy} secondary />
+      </Row></Card> : <Button label={t('إلغاء الحجز')} onPress={() => setConfirm(true)} disabled={action.busy} secondary />)}
   </>;
 }
 
 export function Preorder({ reservation, token }: { reservation: Reservation; token: string }) {
+  const { en, t, price } = useGuestCopy();
+  const { language } = useTheme();
   const ordersPath = '/v1/reservations/' + reservation.id + '/orders';
   const loadItems = useCallback((signal: AbortSignal) => list<MenuItem>('/v1/branches/' + reservation.branchId + '/menu', { signal }), [reservation.branchId]);
   const loadOrders = useCallback((signal: AbortSignal) => list<Order>(ordersPath, { token, signal }), [ordersPath, token]);
@@ -261,33 +270,37 @@ export function Preorder({ reservation, token }: { reservation: Reservation; tok
   const available = items.data?.filter(item => item.available);
   const missing = available && lines.some(line => !available.some(item => item.id === line.menuItemId));
   return <>
-    <Copy tone="title">المنيو</Copy>
-    <Copy tone="muted">اختار اللي تحب تطلبه قبل ما توصل.</Copy>
-    {!available ? <LoadState error={items.error} refresh={items.refresh} /> : available.length === 0 ? <Copy>مفيش أصناف متاحة دلوقتي.</Copy> :
-      available.map(item => <Card key={item.id}>
-        <Copy tone="heading">{item.name}</Copy>
-        {!!item.description && <Copy tone="muted">{item.description}</Copy>}
-        <Copy>{money(item.pricePiastres)}</Copy>
-        <Row>
-          <Button label={'زوّد ' + item.name} onPress={() => change(item.id, 1)}
-            disabled={action.busy || (cart[item.id] ?? 0) === 99 || (!cart[item.id] && lines.length >= 50)} secondary />
-          <Copy>{cart[item.id] ?? 0}</Copy>
-          <Button label={'قلّل ' + item.name} onPress={() => change(item.id, -1)} disabled={action.busy || !cart[item.id]} secondary />
-        </Row>
-      </Card>)}
-    {missing && <Card><Copy tone="error">في صنف في طلبك مبقاش متاح.</Copy>
-      <Button label="شيل الأصناف اللي خلصت" onPress={() => setCart(Object.fromEntries(lines.filter(line =>
+    <Copy tone="title">{t('المنيو')}</Copy>
+    <Copy tone="muted">{t('اختار اللي تحب تطلبه قبل ما توصل.')}</Copy>
+    {!available ? <LoadState error={items.error} refresh={items.refresh} /> : available.length === 0 ? <Copy>{t('مفيش أصناف متاحة دلوقتي.')}</Copy> :
+      available.map(item => {
+        const { tagline, story } = menuCopy(item, language);
+        return <Card key={item.id}>
+          <Copy tone="heading">{item.name}</Copy>
+          {tagline && <Copy tone="accent">{tagline}</Copy>}
+          {story && <Copy tone="muted">{story}</Copy>}
+          <Copy>{price(item.pricePiastres)}</Copy>
+          <Row>
+            <Button label={t('زوّد ') + item.name} onPress={() => change(item.id, 1)}
+              disabled={action.busy || (cart[item.id] ?? 0) === 99 || (!cart[item.id] && lines.length >= 50)} secondary />
+            <Copy>{cart[item.id] ?? 0}</Copy>
+            <Button label={t('قلّل ') + item.name} onPress={() => change(item.id, -1)} disabled={action.busy || !cart[item.id]} secondary />
+          </Row>
+        </Card>;
+      })}
+    {missing && <Card><Copy tone="error">{t('في صنف في طلبك مبقاش متاح.')}</Copy>
+      <Button label={t('شيل الأصناف اللي خلصت')} onPress={() => setCart(Object.fromEntries(lines.filter(line =>
         available.some(item => item.id === line.menuItemId)).map(line => [line.menuItemId, line.quantity])))} secondary />
     </Card>}
-    {action.error && <Copy tone="error">{action.error}</Copy>}
-    <Button label="سجّل الطلب" onPress={submit} disabled={action.busy || !available || !lines.length || missing} />
-    {submitted && <Copy>الطلب اتسجل. إجمالي الطلب: {money(submitted.totalPiastres)}</Copy>}
-    <Copy tone="heading">طلبات الحجز</Copy>
-    {!orders.data ? <LoadState error={orders.error} refresh={orders.refresh} /> : orders.data.length === 0 ? <Copy>لسه مفيش طلبات.</Copy> :
+    {action.error && <Copy tone="error">{t(action.error)}</Copy>}
+    <Button label={t('سجّل الطلب')} onPress={submit} disabled={action.busy || !available || !lines.length || missing} />
+    {submitted && <Copy>{en ? 'Order placed. Total: ' : 'الطلب اتسجل. إجمالي الطلب: '}{price(submitted.totalPiastres)}</Copy>}
+    <Copy tone="heading">{t('طلبات الحجز')}</Copy>
+    {!orders.data ? <LoadState error={orders.error} refresh={orders.refresh} /> : orders.data.length === 0 ? <Copy>{t('لسه مفيش طلبات.')}</Copy> :
       orders.data.map(order => <Card key={order.id}>
-        <Copy tone="heading">{orderLabels[order.status]}</Copy>
-        {order.items.map(item => <Copy key={item.menuItemId}>{item.name} × {item.quantity} · {money(item.lineTotalPiastres)}</Copy>)}
-        <Copy>الإجمالي: {money(order.totalPiastres)}</Copy>
+        <Copy tone="heading">{t(orderLabels[order.status])}</Copy>
+        {order.items.map(item => <Copy key={item.menuItemId}>{item.name} × {item.quantity} · {price(item.lineTotalPiastres)}</Copy>)}
+        <Copy>{en ? 'Total: ' : 'الإجمالي: '}{price(order.totalPiastres)}</Copy>
       </Card>)}
   </>;
 }

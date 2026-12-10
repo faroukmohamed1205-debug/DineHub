@@ -1,9 +1,7 @@
 import { ReactNode, useMemo } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
-import { Theme, useTheme } from './theme';
-
-// Only a semantic alert colour is fixed; every brand colour comes from the tenant.
-const DANGER = '#9b382a';
+import { useGuestCopy } from './guestCopy';
+import { Language, Theme, useTheme } from './theme';
 
 export function fade(hex: string, alpha: number) {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
@@ -20,32 +18,36 @@ export function palette(theme: Theme) {
     border: fade(theme.text, 0.14),
     surface: theme.surface,
     light: fade(theme.primary, 0.12),
-    danger: DANGER,
+    danger: theme.text,
   };
 }
 
-export function stylesFor(theme: Theme) {
+export function stylesFor(theme: Theme, language: Language, dark: boolean) {
+  const rtl = language === 'ar';
+  const direction = rtl ? 'rtl' : 'ltr';
+  const alignment = rtl ? 'right' : 'left';
+  const fontFamily = rtl ? theme.fontAr : theme.fontEn;
   const color = palette(theme);
   const radius = theme.radius;
   return StyleSheet.create({
-    copy: { textAlign: 'right', writingDirection: 'rtl', color: color.ink, fontFamily: theme.fontAr },
+    copy: { textAlign: alignment, writingDirection: direction, color: color.ink, fontFamily },
     body: { fontSize: 16, lineHeight: 26 },
     title: { fontSize: 32, lineHeight: 47, fontWeight: '800' },
     heading: { fontSize: 21, lineHeight: 32, fontWeight: '700' },
-    brand: { color: color.primary, fontSize: 18, fontWeight: '800' },
+    brand: { color: color.ink, fontSize: 18, fontWeight: '800' },
     accent: { color: color.accent, fontSize: 15, lineHeight: 23, fontWeight: '700' },
     muted: { color: color.muted, fontSize: 15, lineHeight: 23 },
-    error: { color: color.danger, fontSize: 15, lineHeight: 23 },
+    error: { color: color.danger, fontWeight: '700', fontSize: 15, lineHeight: 23 },
     button: { justifyContent: 'center', minHeight: 46, backgroundColor: color.primary, paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius * 0.66 },
     secondary: { backgroundColor: color.light },
     selected: { borderWidth: 1, borderColor: color.accent },
     faded: { opacity: 0.55 },
-    buttonText: { fontWeight: '700', fontSize: 15, color: color.surface, textAlign: 'center', writingDirection: 'rtl', fontFamily: theme.fontAr },
-    secondaryText: { color: color.primary },
+    buttonText: { fontWeight: '700', fontSize: 15, color: dark ? color.ink : color.surface, textAlign: 'center', writingDirection: direction, fontFamily },
+    secondaryText: { color: color.ink },
     card: { borderColor: color.border, borderWidth: 1, borderRadius: radius, padding: 17, gap: 8, backgroundColor: color.surface },
     row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
     field: { gap: 4, alignSelf: 'stretch' },
-    input: { backgroundColor: color.surface, color: color.ink, borderWidth: 1, borderColor: color.border, borderRadius: radius * 0.66, minHeight: 48, paddingHorizontal: 14, fontSize: 16, textAlign: 'right', writingDirection: 'ltr', fontFamily: theme.fontAr },
+    input: { backgroundColor: color.surface, color: color.ink, borderWidth: 1, borderColor: color.border, borderRadius: radius * 0.66, minHeight: 48, paddingHorizontal: 14, fontSize: 16, textAlign: alignment, writingDirection: 'ltr', fontFamily },
     photo: { width: '100%', height: 168, borderRadius: radius * 0.8, backgroundColor: color.light },
     logo: { width: 36, height: 36, borderRadius: 18 },
   });
@@ -54,8 +56,8 @@ export function stylesFor(theme: Theme) {
 export type Styles = ReturnType<typeof stylesFor>;
 
 export function useStyles() {
-  const { theme } = useTheme();
-  return useMemo(() => stylesFor(theme), [theme]);
+  const { theme, language, dark } = useTheme();
+  return useMemo(() => stylesFor(theme, language, dark), [theme, language, dark]);
 }
 
 export function Copy({ children, tone = 'body' }: { children: ReactNode; tone?: 'body' | 'title' | 'heading' | 'muted' | 'error' | 'brand' | 'accent' }) {
@@ -90,14 +92,15 @@ export function Row({ children }: { children: ReactNode }) {
   return <View style={styles.row}>{children}</View>;
 }
 export function Loading() {
-  const styles = useStyles();
-  const color = palette(useTheme().theme);
-  return <ActivityIndicator accessibilityLabel="جاري التحميل" color={color.accent} />;
+  const { theme, language } = useTheme();
+  const color = palette(theme);
+  return <ActivityIndicator accessibilityLabel={language === 'en' ? 'Loading' : 'جاري التحميل'} color={color.accent} />;
 }
 // A read that has not resolved yet, or that failed and can be retried.
 export function LoadState({ error, refresh }: { error?: string; refresh: () => void }) {
+  const { en, t } = useGuestCopy();
   return error ? <>
-    <Copy tone="error">{error}</Copy>
-    <Button label="إعادة المحاولة" onPress={refresh} secondary />
+    <Copy tone="error">{t(error)}</Copy>
+    <Button label={en ? 'Try again' : 'إعادة المحاولة'} onPress={refresh} secondary />
   </> : <Loading />;
 }

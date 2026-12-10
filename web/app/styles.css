@@ -10,12 +10,17 @@
   --dh-surface: #fffcf6;
   --dh-text: #212a24;
   --dh-radius: 18px;
-  --dh-font-ar: "Noto Sans Arabic", Tahoma, Arial, sans-serif;
-  --dh-font-en: "Noto Sans", Tahoma, Arial, sans-serif;
+  --dh-font-ar: "Noto Sans Arabic";
+  --dh-font-en: "Noto Sans";
+}
+
+html[data-dh-mode="dark"] {
+  --dh-brand-text: var(--dh-text);
+  --dh-on-primary: var(--dh-text);
 }
 
 @theme {
-  --font-sans: var(--dh-font-ar);
+  --font-sans: var(--dh-font-ar), Tahoma, Arial, sans-serif;
   --color-ink: var(--dh-text);
   --color-muted: color-mix(in srgb, var(--dh-text) 68%, transparent);
   --color-line: color-mix(in srgb, var(--dh-text) 14%, transparent);
@@ -28,16 +33,30 @@
 @layer base {
   body { @apply min-h-screen bg-surface font-sans text-ink antialiased; }
   button { @apply cursor-pointer disabled:cursor-not-allowed disabled:opacity-55; }
+  html[lang="en"] body { font-family: var(--dh-font-en), Tahoma, Arial, sans-serif; }
+  .staff[lang="ar"] { font-family: var(--dh-font-ar), Tahoma, Arial, sans-serif; }
   :focus-visible { outline: 2px solid var(--dh-accent); outline-offset: 4px; }
 }
 @layer components {
   .panel { @apply border border-line p-5 shadow-sm sm:p-7; border-radius: var(--dh-radius); background-color: var(--dh-surface); }
   .field { @apply w-full border border-line px-3 py-2.5; border-radius: calc(var(--dh-radius) * 0.66); background-color: var(--dh-surface); color: var(--dh-text); }
-  .action { @apply px-4 py-2.5 text-sm font-bold; border-radius: calc(var(--dh-radius) * 0.66); background-color: var(--dh-primary); color: var(--dh-surface); }
+  .action { @apply px-4 py-2.5 text-sm font-bold; border-radius: calc(var(--dh-radius) * 0.66); background-color: var(--dh-primary); color: var(--dh-on-primary, var(--dh-surface)); }
   .action:hover { background-color: var(--dh-secondary); }
   .secondary { @apply border border-line px-4 py-2.5 text-sm font-bold; border-radius: calc(var(--dh-radius) * 0.66); background-color: var(--dh-surface); color: var(--dh-text); }
-  .secondary:hover { border-color: var(--dh-primary); color: var(--dh-primary); }
+  .secondary:hover { border-color: var(--dh-accent); }
   .notice { @apply px-4 py-3 text-sm leading-relaxed; border-radius: calc(var(--dh-radius) * 0.66); border: 1px solid color-mix(in srgb, var(--dh-accent) 45%, transparent); background-color: color-mix(in srgb, var(--dh-accent) 12%, var(--dh-surface)); color: var(--dh-text); }
-  .brand { color: var(--dh-primary); }
+  .brand { color: var(--dh-brand-text, var(--dh-primary)); }
+  .menu-photo { border-radius: calc(var(--dh-radius) * 0.8); }
+  .status-tone {
+    background-color: color-mix(in srgb, var(--status-color) 16%, var(--dh-surface));
+    border-color: color-mix(in srgb, var(--status-color) 40%, var(--dh-surface));
+    color: var(--dh-text);
+  }
+  .status-amber { --status-color: var(--dh-accent); }
+  .status-emerald { --status-color: var(--color-emerald-500); }
+  .status-blue { --status-color: var(--color-blue-500); }
+  .status-violet { --status-color: var(--color-violet-500); }
+  .status-rose { --status-color: var(--color-rose-500); }
+  .status-stone { --status-color: var(--dh-text); }
   .detail { color: var(--dh-accent); }
 }

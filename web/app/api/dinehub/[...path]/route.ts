@@ -2,12 +2,13 @@ import { NextRequest } from "next/server";
 import type { Order, Page } from "../../../../lib/api";
 
 const uuid = "[0-9a-fA-F-]{36}";
+const platformLabels = new Set(["www", "app", "api", "admin", "static", "cdn", "localhost", "test", "127", "0"]);
 const routes: Record<string, RegExp[]> = {
   GET: [
     /^theme$/,
     /^restaurants$/,
     new RegExp(`^restaurants/${uuid}/branches$`),
-    new RegExp(`^branches/${uuid}/(availability|kitchen/orders)$`),
+    new RegExp(`^branches/${uuid}/(availability|menu|kitchen/orders)$`),
     /^reservations$/,
     new RegExp(`^reservations/${uuid}/orders$`),
     new RegExp(`^orders/${uuid}$`),
@@ -51,6 +52,14 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
     if (value) headers.set(name, value);
   }
   const upstream = new URL(`/v1/${path}`, process.env.DINEHUB_API_ORIGIN ?? "http://127.0.0.1:3000");
+  // On tenant subdomains, keep the upstream connection on the configured API
+  // host while selecting the same tenant through its existing path prefix.
+  const host = request.headers.get("host") ?? request.nextUrl.host;
+  const hostname = host.split(":")[0].toLowerCase().replace(/\.$/, "");
+  const slug = hostname.split(".")[0];
+  if (/^[a-z0-9.-]+\.[a-z0-9-]+$/.test(hostname) && /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(slug) && !platformLabels.has(slug)) {
+    upstream.pathname = `/r/${slug}${upstream.pathname}`;
+  }
   upstream.search = request.nextUrl.search;
   const responseHeaders = { "Cache-Control": "no-store" };
   try {

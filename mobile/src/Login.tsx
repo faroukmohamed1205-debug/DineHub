@@ -1,3 +1,4 @@
+import { useGuestCopy } from './guestCopy';
 import { AuthRequest, exchangeCodeAsync, makeRedirectUri, Prompt } from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import { useRef, useState } from 'react';
@@ -10,6 +11,7 @@ const authorizationEndpoint = process.env.EXPO_PUBLIC_OIDC_AUTHORIZATION_URL?.tr
 const tokenEndpoint = process.env.EXPO_PUBLIC_OIDC_TOKEN_URL?.trim();
 
 export function Login({ onLogin, onBrowse }: { onLogin: (session: Session) => Promise<void>; onBrowse?: () => void }) {
+  const { en, t } = useGuestCopy();
   const [phone, setPhone] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -40,7 +42,7 @@ export function Login({ onLogin, onBrowse }: { onLogin: (session: Session) => Pr
       const endpoints = { authorizationEndpoint, tokenEndpoint };
       const auth = new AuthRequest({
         clientId, redirectUri, scopes: ['openid', 'phone'], usePKCE: true,
-        prompt: Prompt.Login, extraParams: { login_hint: normalized, ui_locales: 'ar-EG ar' },
+        prompt: Prompt.Login, extraParams: { login_hint: normalized, ui_locales: en ? 'en' : 'ar-EG ar' },
       });
       const result = await auth.promptAsync(endpoints);
       if (result.type === 'cancel' || result.type === 'dismiss') return;
@@ -62,14 +64,14 @@ export function Login({ onLogin, onBrowse }: { onLogin: (session: Session) => Pr
     }
   }
   return <>
-    <Copy tone="title">احجز ترابيزتك</Copy>
-    {!demo && <Copy tone="muted">ادخل رقم موبايلك، وكمّل التحقق بالكود اللي هيوصلك في رسالة.</Copy>}
+    <Copy tone="title">{t('احجز ترابيزتك')}</Copy>
+    {!demo && <Copy tone="muted">{t('ادخل رقم موبايلك، وكمّل التحقق بالكود اللي هيوصلك في رسالة.')}</Copy>}
     <Card>
-      <Copy tone="heading">تسجيل الدخول</Copy>
-      {!demo && <Input label="رقم الموبايل" value={phone} onChangeText={setPhone} placeholder="٠١٠١٢٣٤٥٦٧٨" keyboardType="phone-pad" autoComplete="tel" editable={!busy} />}
-      {error && <Copy tone="error">{error}</Copy>}
-      <Button label={busy ? 'جاري التحقق…' : demo ? 'ادخل بحساب العرض المحلي' : 'كمّل للتحقق'} onPress={verify} disabled={busy} />
+      <Copy tone="heading">{t('تسجيل الدخول')}</Copy>
+      {!demo && <Input label={t('رقم الموبايل')} value={phone} onChangeText={setPhone} placeholder={t('٠١٠١٢٣٤٥٦٧٨')} keyboardType="phone-pad" autoComplete="tel" editable={!busy} />}
+      {error && <Copy tone="error">{t(error)}</Copy>}
+      <Button label={busy ? t('جاري التحقق…') : demo ? t('ادخل بحساب العرض المحلي') : t('كمّل للتحقق')} onPress={verify} disabled={busy} />
     </Card>
-    {onBrowse && <Button label="شوف المطاعم" onPress={onBrowse} disabled={busy} secondary />}
+    {onBrowse && <Button label={t('شوف المطاعم')} onPress={onBrowse} disabled={busy} secondary />}
   </>;
 }

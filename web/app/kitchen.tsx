@@ -5,11 +5,11 @@ import { all, api, ApiError, describe, type Branch, type Order, type OrderStatus
 import { Connection, useLive } from "../lib/live";
 
 const statuses = {
-  placed: { label: "جديد", colors: "bg-blue-100 text-blue-900" },
-  preparing: { label: "قيد التحضير", colors: "bg-amber-100 text-amber-900" },
-  ready: { label: "جاهز", colors: "bg-emerald-100 text-emerald-900" },
-  served: { label: "تم التقديم", colors: "bg-violet-100 text-violet-900" },
-  cancelled: { label: "ملغى", colors: "bg-stone-100 text-stone-900" },
+  placed: { label: "جديد", colors: "status-tone status-blue" },
+  preparing: { label: "قيد التحضير", colors: "status-tone status-amber" },
+  ready: { label: "جاهز", colors: "status-tone status-emerald" },
+  served: { label: "تم التقديم", colors: "status-tone status-violet" },
+  cancelled: { label: "ملغى", colors: "status-tone status-stone" },
 };
 
 function sound(context: AudioContext) {

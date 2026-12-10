@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import type { Language } from './theme';
 
 export const moods = {
   quiet: 'هادئ', family: 'عائلي', friends: 'شبابي', window: 'نافذة', study: 'مذاكرة',
@@ -39,7 +40,18 @@ export type Payment = {
 export type DepositAttempt = Payment & {
   method: 'cash' | 'wallet' | 'transfer'; depositMethods: DepositMethod[]; transferExpiresAt: string;
 };
-export type MenuItem = { id: string; name: string; description: string; pricePiastres: number; available: boolean };
+export type MenuItem = {
+  id: string; name: string; description?: string | null; pricePiastres: number; available: boolean;
+  imageUrl?: string | null; taglineAr?: string | null; taglineEn?: string | null;
+  storyAr?: string | null; storyEn?: string | null; moodTags?: string[] | null;
+};
+
+export function menuCopy(item: MenuItem, language: Language) {
+  return {
+    tagline: language === 'en' ? item.taglineEn : item.taglineAr,
+    story: (language === 'en' ? item.storyEn : item.storyAr) || item.description,
+  };
+}
 export type Order = {
   id: string; totalPiastres: number; status: 'placed' | 'preparing' | 'ready' | 'served' | 'cancelled';
   items: { menuItemId: string; name: string; quantity: number; lineTotalPiastres: number }[];
@@ -129,16 +141,18 @@ export const deadline = (reservation: Reservation) => {
   if (reservation.status === 'awaiting_review') return Number.POSITIVE_INFINITY;
   return Math.min(Date.parse(reservation.expiresAt), Date.parse(reservation.createdAt) + 10 * 60_000);
 };
-export const money = (piastres: number) => {
+export const money = (piastres: number, language: Language = 'ar') => {
   const digits = String(piastres).padStart(3, '0');
   // Preserve the API integer exactly, including values near MAX_SAFE_INTEGER.
-  return (digits.slice(0, -2) + '.' + digits.slice(-2)).replace(/[0-9]/g, digit => '٠١٢٣٤٥٦٧٨٩'[Number(digit)]) + ' ج.م.';
+  const value = digits.slice(0, -2) + '.' + digits.slice(-2);
+  if (language === 'en') return 'EGP ' + value;
+  return value.replace(/[0-9]/g, digit => '٠١٢٣٤٥٦٧٨٩'[Number(digit)]) + ' ج.م.';
 };
 export const digits = (value: string) => value.replace(/[٠-٩۰-۹]/g, digit =>
   String(digit.charCodeAt(0) - (digit >= '۰' ? 1776 : 1632)),
 );
-export function slotLabel(slot: Slot, timeZone = 'Africa/Cairo') {
-  const formatter = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short', timeZone });
+export function slotLabel(slot: Slot, timeZone = 'Africa/Cairo', language: Language = 'ar') {
+  const formatter = new Intl.DateTimeFormat(language === 'ar' ? 'ar-EG' : 'en-EG', { dateStyle: 'medium', timeStyle: 'short', timeZone });
   const start = new Date(slot.startAt);
   const end = new Date(slot.endAt);
   return formatter.formatRange ? formatter.formatRange(start, end) : formatter.format(start) + ' – ' + formatter.format(end);
