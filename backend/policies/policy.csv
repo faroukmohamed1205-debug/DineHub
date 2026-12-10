@@ -2,7 +2,7 @@
 #
 # r.sub  role, tenantId, branchId, discountCeilingPiastres, shiftOpen, platform, authenticated
 # r.obj  path, tenantId, discountPiastres, method
-# r.act  read | create | update | delete | login | pay | refund | discount
+# r.act  read | create | update | delete | login | pay | refund | discount | review
 #
 # `anonymous` is a request with no bearer token. Every condition starts from
 # tenant equality, so a principal can only ever reach the tenant its request was
@@ -12,6 +12,10 @@
 #
 # Paths use Casbin keyMatch2, where `*` matches the rest of the path (including
 # further slashes) and `:id` matches one segment. `**` is NOT a keyMatch2 token.
+#
+# Stage 11 adds the `review` action for the two deposit-transfer decisions
+# (confirm / reject). No customer row grants it and no customer row grants the
+# transfer queue, so a guest can claim a transfer but can never rule on one.
 
 # --- anonymous: the signup-free guest surface ------------------------------
 p, anonymous, /v1/restaurants, read, r.obj.tenantId == r.sub.tenantId
@@ -20,6 +24,7 @@ p, anonymous, /v1/branches/:id, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/branches/:id/menu, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/branches/:id/availability, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/sessions, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/auth/login, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/auth/refresh, login, r.obj.tenantId == r.sub.tenantId
@@ -42,6 +47,11 @@ p, owner, /v1/payments/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountP
 p, owner, /v1/payments/*/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
 p, owner, /v1/menu/*, *, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/shifts/*, *, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/transfers, read, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/transfers/:id/confirm, review, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/transfers/:id/reject, review, r.obj.tenantId == r.sub.tenantId
+p, owner, /v1/transfers/:id/receipt, read, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
@@ -57,6 +67,11 @@ p, manager, /v1/payments/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discoun
 p, manager, /v1/payments/*/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
 p, manager, /v1/menu/*, *, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/shifts/*, *, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/transfers, read, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/transfers/:id/confirm, review, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/transfers/:id/reject, review, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/transfers/:id/receipt, read, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, manager, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
@@ -73,6 +88,11 @@ p, reception, /v1/orders/:id/items/:id, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/payments/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres && (r.act != "refund" || r.sub.shiftOpen)
 p, reception, /v1/payments/*/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
 p, reception, /v1/shifts/*, *, r.obj.tenantId == r.sub.tenantId
+p, reception, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId
+p, reception, /v1/transfers, read, r.obj.tenantId == r.sub.tenantId
+p, reception, /v1/transfers/:id/confirm, review, r.obj.tenantId == r.sub.tenantId
+p, reception, /v1/transfers/:id/reject, review, r.obj.tenantId == r.sub.tenantId
+p, reception, /v1/transfers/:id/receipt, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
@@ -95,6 +115,7 @@ p, customer, /v1/restaurants/:id/branches, read, r.obj.tenantId == r.sub.tenantI
 p, customer, /v1/branches/:id, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/branches/:id/menu, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/branches/:id/availability, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/reservations, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/reservations, create, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/reservations/:id, read, r.obj.tenantId == r.sub.tenantId
@@ -103,6 +124,8 @@ p, customer, /v1/reservations/:id/orders, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/reservations/:id/orders, create, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/reservations/:id/payments, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/reservations/:id/payments, pay, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/reservations/:id/transfer, create, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/transfers/:id/receipt, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/orders/:id, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/payments/:id, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
