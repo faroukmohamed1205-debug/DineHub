@@ -71,7 +71,7 @@ export function Button({ label, onPress, disabled, secondary, selected }: {
     onPress={onPress} disabled={disabled}
     style={({ pressed }) => [styles.button, secondary && !selected && styles.secondary, selected && styles.selected, (pressed || disabled) && styles.faded]}>
     <Text style={[styles.buttonText, secondary && !selected && styles.secondaryText]}>{label}</Text>
-  </Pressable>;
+  </Pressable>
 }
 export function Input({ label, ...props }: TextInputProps & { label: string }) {
   const styles = useStyles();
@@ -79,7 +79,7 @@ export function Input({ label, ...props }: TextInputProps & { label: string }) {
   return <View style={styles.field}>
     <Copy>{label}</Copy>
     <TextInput accessibilityLabel={label} placeholderTextColor={color.muted} {...props} style={[styles.input, props.style]} />
-  </View>;
+  </View>
 }
 export function Card({ children }: { children: ReactNode }) {
   const styles = useStyles();
@@ -93,4 +93,11 @@ export function Loading() {
   const styles = useStyles();
   const color = palette(useTheme().theme);
   return <ActivityIndicator accessibilityLabel="جاري التحميل" color={color.accent} />;
+}
+// A read that has not resolved yet, or that failed and can be retried.
+export function LoadState({ error, refresh }: { error?: string; refresh: () => void }) {
+  return error ? <>
+    <Copy tone="error">{error}</Copy>
+    <Button label="إعادة المحاولة" onPress={refresh} secondary />
+  </> : <Loading />;
 }
