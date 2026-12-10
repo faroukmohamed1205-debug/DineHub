@@ -1,10 +1,27 @@
 """Platform administration: the cross-tenant audit view."""
+import json
+
 from fastapi import APIRouter, Request
 
 from .core import ContractRoute, forbidden, unauthorized
 
 router = APIRouter(prefix="/v1/platform", route_class=ContractRoute)
 LIMIT = 100
+
+
+def audit_object(value):
+    """The audit object as a JSON object.
+
+    asyncpg hands jsonb back as text, and the contract for this field is an
+    object, so the stored text is decoded here instead of leaking a string.
+    """
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+    return value if isinstance(value, dict) else {}
 
 
 @router.get("/audit")
@@ -31,7 +48,7 @@ async def audit_view(request: Request):
                 "role": row["role"],
                 "ip": str(row["ip"]) if row["ip"] else None,
                 "action": row["action"],
-                "object": row["object"],
+                "object": audit_object(row["object"]),
                 "result": row["result"],
                 "createdAt": row["created_at"],
             }
