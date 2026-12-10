@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "expo": "~54.0.0",
-    "expo-auth-session": "~7.0.10",
+    "expo-auth-session": "~58.0.20",
     "expo-crypto": "~15.0.8",
     "expo-localization": "~17.0.8",
     "expo-secure-store": "~15.0.8",
