@@ -5,8 +5,13 @@
     "scheme": "dinehub",
     "version": "1.0.0",
     "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
     "ios": { "bundleIdentifier": "com.dinehub.mobile", "supportsTablet": true },
-    "android": { "package": "com.dinehub.mobile" },
+    "android": {
+      "package": "com.dinehub.mobile",
+      "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#0B3D2E" }
+    },
+    "web": { "favicon": "./assets/favicon.png" },
     "extra": { "supportsRTL": true, "forcesRTL": true },
     "plugins": ["expo-localization", "expo-secure-store"]
   }
