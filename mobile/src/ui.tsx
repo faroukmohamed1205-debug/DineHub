@@ -1,50 +1,103 @@
-import { ReactNode } from 'react';
+import { ReactNode, useMemo } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
+import { Theme, useTheme } from './theme';
 
-export const colors = { background: '#F8F3EA', ink: '#212A24', muted: '#515D54', accent: '#245344', border: '#DEDBCD', white: '#FFFCF6', light: '#DBE9DD', danger: '#9B382A' };
-export function Copy({ children, tone = 'body' }: { children: ReactNode; tone?: 'body' | 'title' | 'heading' | 'muted' | 'error' | 'brand' }) {
+// Only a semantic alert colour is fixed; every brand colour comes from the tenant.
+const DANGER = '#9b382a';
+
+export function fade(hex: string, alpha: number) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  return hex + Math.round(Math.min(1, Math.max(0, alpha)) * 255).toString(16).padStart(2, '0');
+}
+
+export function palette(theme: Theme) {
+  return {
+    background: theme.bg,
+    ink: theme.text,
+    muted: fade(theme.text, 0.7),
+    primary: theme.primary,
+    accent: theme.accent,
+    border: fade(theme.text, 0.14),
+    surface: theme.surface,
+    light: fade(theme.primary, 0.12),
+    danger: DANGER,
+  };
+}
+
+export function stylesFor(theme: Theme) {
+  const color = palette(theme);
+  const radius = theme.radius;
+  return StyleSheet.create({
+    copy: { textAlign: 'right', writingDirection: 'rtl', color: color.ink, fontFamily: theme.fontAr },
+    body: { fontSize: 16, lineHeight: 26 },
+    title: { fontSize: 32, lineHeight: 47, fontWeight: '800' },
+    heading: { fontSize: 21, lineHeight: 32, fontWeight: '700' },
+    brand: { color: color.primary, fontSize: 18, fontWeight: '800' },
+    accent: { color: color.accent, fontSize: 15, lineHeight: 23, fontWeight: '700' },
+    muted: { color: color.muted, fontSize: 15, lineHeight: 23 },
+    error: { color: color.danger, fontSize: 15, lineHeight: 23 },
+    button: { justifyContent: 'center', minHeight: 46, backgroundColor: color.primary, paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius * 0.66 },
+    secondary: { backgroundColor: color.light },
+    selected: { borderWidth: 1, borderColor: color.accent },
+    faded: { opacity: 0.55 },
+    buttonText: { fontWeight: '700', fontSize: 15, color: color.surface, textAlign: 'center', writingDirection: 'rtl', fontFamily: theme.fontAr },
+    secondaryText: { color: color.primary },
+    card: { borderColor: color.border, borderWidth: 1, borderRadius: radius, padding: 17, gap: 8, backgroundColor: color.surface },
+    row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+    field: { gap: 4, alignSelf: 'stretch' },
+    input: { backgroundColor: color.surface, color: color.ink, borderWidth: 1, borderColor: color.border, borderRadius: radius * 0.66, minHeight: 48, paddingHorizontal: 14, fontSize: 16, textAlign: 'right', writingDirection: 'ltr', fontFamily: theme.fontAr },
+    photo: { width: '100%', height: 168, borderRadius: radius * 0.8, backgroundColor: color.light },
+    logo: { width: 36, height: 36, borderRadius: 18 },
+  });
+}
+
+export type Styles = ReturnType<typeof stylesFor>;
+
+export function useStyles() {
+  const { theme } = useTheme();
+  return useMemo(() => stylesFor(theme), [theme]);
+}
+
+export function Copy({ children, tone = 'body' }: { children: ReactNode; tone?: 'body' | 'title' | 'heading' | 'muted' | 'error' | 'brand' | 'accent' }) {
+  const styles = useStyles();
   return <Text accessibilityRole={tone === 'title' || tone === 'heading' ? 'header' : undefined}
     accessibilityLiveRegion={tone === 'error' ? 'polite' : undefined} style={[styles.copy, styles[tone]]}>{children}</Text>;
 }
 export function Button({ label, onPress, disabled, secondary, selected }: {
   label: string; onPress: () => void; disabled?: boolean; secondary?: boolean; selected?: boolean;
 }) {
+  const styles = useStyles();
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!disabled, selected }}
     onPress={onPress} disabled={disabled}
-    style={({ pressed }) => [styles.button, secondary && !selected && styles.secondary, (pressed || disabled) && styles.faded]}>
+    style={({ pressed }) => [styles.button, secondary && !selected && styles.secondary, selected && styles.selected, (pressed || disabled) && styles.faded]}>
     <Text style={[styles.buttonText, secondary && !selected && styles.secondaryText]}>{label}</Text>
-  </Pressable>;
+  </Pressable>
 }
 export function Input({ label, ...props }: TextInputProps & { label: string }) {
+  const styles = useStyles();
+  const color = palette(useTheme().theme);
   return <View style={styles.field}>
     <Copy>{label}</Copy>
-    <TextInput accessibilityLabel={label} placeholderTextColor={colors.muted} {...props} style={[styles.input, props.style]} />
-  </View>;
+    <TextInput accessibilityLabel={label} placeholderTextColor={color.muted} {...props} style={[styles.input, props.style]} />
+  </View>
 }
 export function Card({ children }: { children: ReactNode }) {
+  const styles = useStyles();
   return <View style={styles.card}>{children}</View>;
 }
 export function Row({ children }: { children: ReactNode }) {
+  const styles = useStyles();
   return <View style={styles.row}>{children}</View>;
 }
 export function Loading() {
-  return <ActivityIndicator accessibilityLabel="جاري التحميل" color={colors.accent} />;
+  const styles = useStyles();
+  const color = palette(useTheme().theme);
+  return <ActivityIndicator accessibilityLabel="جاري التحميل" color={color.accent} />;
 }
-const styles = StyleSheet.create({
-  copy: { textAlign: 'right', writingDirection: 'rtl', color: colors.ink },
-  body: { fontSize: 16, lineHeight: 26 },
-  title: { fontSize: 32, lineHeight: 47, fontWeight: '800' },
-  heading: { fontSize: 21, lineHeight: 32, fontWeight: '700' },
-  brand: { color: colors.accent, fontSize: 18, fontWeight: '800' },
-  muted: { color: colors.muted, fontSize: 15, lineHeight: 23 },
-  error: { color: colors.danger, fontSize: 15, lineHeight: 23 },
-  button: { justifyContent: 'center', minHeight: 46, backgroundColor: colors.accent, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 12 },
-  secondary: { backgroundColor: colors.light },
-  faded: { opacity: 0.55 },
-  buttonText: { fontWeight: '700', fontSize: 15, color: colors.white, textAlign: 'center', writingDirection: 'rtl' },
-  secondaryText: { color: colors.accent },
-  card: { borderColor: colors.border, borderWidth: 1, borderRadius: 18, padding: 17, gap: 8, backgroundColor: colors.white },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
-  field: { gap: 4, alignSelf: 'stretch' },
-  input: { backgroundColor: colors.white, color: colors.ink, borderWidth: 1, borderColor: colors.border, borderRadius: 12, minHeight: 48, paddingHorizontal: 14, fontSize: 16, textAlign: 'right', writingDirection: 'ltr' },
-});
+// A read that has not resolved yet, or that failed and can be retried.
+export function LoadState({ error, refresh }: { error?: string; refresh: () => void }) {
+  return error ? <>
+    <Copy tone="error">{error}</Copy>
+    <Button label="إعادة المحاولة" onPress={refresh} secondary />
+  </> : <Loading />;
+}

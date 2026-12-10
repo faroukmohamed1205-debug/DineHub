@@ -52,7 +52,7 @@ async def create_order(reservationId: UUID, body: OrderInput, request: Request, 
     quantities = {line.menuItemId: line.quantity for line in lines}
     if len(quantities) != len(lines):
         invalid("Menu item IDs must be distinct.")
-    async with request.app.state.db.acquire() as db, db.transaction():
+    async with request.state.repo.scoped() as db, db.transaction():
         principal = await actor(request, db)
         if not principal["phone"]:
             forbidden()
@@ -98,7 +98,7 @@ async def create_order(reservationId: UUID, body: OrderInput, request: Request, 
 
 @router.get("/reservations/{reservationId}/orders")
 async def reservation_orders(reservationId: UUID, request: Request):
-    async with request.app.state.db.acquire() as db:
+    async with request.state.repo.scoped() as db:
         principal = await actor(request, db)
         reservation_access(principal, await reservation(db, reservationId))
         return await page(
@@ -109,7 +109,7 @@ async def reservation_orders(reservationId: UUID, request: Request):
 
 @router.get("/orders/{orderId}")
 async def get_order(orderId: UUID, request: Request):
-    async with request.app.state.db.acquire() as db:
+    async with request.state.repo.scoped() as db:
         principal = await actor(request, db)
         row = await order(db, orderId)
         order_access(principal, await reservation(db, row["reservation_id"]), row)
@@ -118,7 +118,7 @@ async def get_order(orderId: UUID, request: Request):
 
 @router.get("/branches/{branchId}/kitchen/orders")
 async def kitchen(branchId: UUID, request: Request):
-    async with request.app.state.db.acquire() as db:
+    async with request.state.repo.scoped() as db:
         principal = await actor(request, db)
         if principal["branch_id"] and principal["branch_id"] != branchId:
             missing()
@@ -127,14 +127,17 @@ async def kitchen(branchId: UUID, request: Request):
         return await page(
             db, request, ORDER_SQL + """
             WHERE release_at <= clock_timestamp() AND status IN ('placed','preparing','ready')
-            AND reservation_id IN (SELECT r.id FROM reservations r JOIN tables t ON t.id=r.table_id WHERE t.branch_id=$1)
+            AND reservation_id IN (
+                SELECT r.id FROM reservations r
+                JOIN tables t ON t.tenant_id = r.tenant_id AND t.id = r.table_id
+                WHERE t.branch_id=$1)
             """, (branchId,), sort="release_at", identity=scope(principal), render=lambda row: order_json(db, row),
         )
 
 
 @router.patch("/orders/{orderId}")
 async def update_order(orderId: UUID, body: OrderUpdate, request: Request):
-    async with request.app.state.db.acquire() as db, db.transaction():
+    async with request.state.repo.scoped() as db, db.transaction():
         principal = await actor(request, db)
         row = await order(db, orderId)
         booking = await reservation(db, row["reservation_id"], lock=True)
@@ -143,7 +146,7 @@ async def update_order(orderId: UUID, body: OrderUpdate, request: Request):
         target, role = body.status, principal["role"]
         previous = {"cancelled": "placed", "preparing": "placed", "ready": "preparing", "served": "ready"}
         permissions = {
-            "cancelled": {None, "reception", "manager"},
+            "cancelled": {None, "customer", "reception", "manager"},
             "preparing": {"kitchen", "manager"}, "ready": {"kitchen", "manager"},
             "served": {"reception", "manager"},
         }
@@ -172,7 +175,7 @@ async def update_order(orderId: UUID, body: OrderUpdate, request: Request):
 
 @router.patch("/orders/{orderId}/items/{itemId}")
 async def update_order_item(orderId: UUID, itemId: UUID, body: OrderItemUpdate, request: Request):
-    async with request.app.state.db.acquire() as db, db.transaction():
+    async with request.state.repo.scoped() as db, db.transaction():
         principal = await actor(request, db)
         if principal["role"] not in {"kitchen", "manager"}:
             forbidden()

@@ -14,8 +14,12 @@ from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
-from . import orders, payments, reservations, websocket
+from . import auth, orders, payments, platform_api, reservations, theme, websocket
+from .authorization import AuthorizationMiddleware, load_enforcer
 from .core import Problem, error_response, log
+from .middleware import TenantMiddleware
+from .repository import TenantRepository
+from .tenancy import TenantDirectory
 from .worker import background
 
 
@@ -23,6 +27,9 @@ from .worker import background
 async def lifespan(app):
     app.state.db = await asyncpg.create_pool(os.getenv("DATABASE_URL"), min_size=1, max_size=15, command_timeout=15)
     app.state.redis = Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), socket_timeout=3)
+    app.state.tenants = TenantDirectory(app.state.db)
+    app.state.enforcer = load_enforcer()
+    app.state.repo_for = lambda tenant, principal=None: TenantRepository(app.state.db, tenant, principal)
     jwks = os.getenv("IDENTITY_JWKS_URL")
     app.state.jwks = jwt.PyJWKClient(jwks, timeout=5) if jwks else None
     worker = None
@@ -43,8 +50,16 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan, redirect_slashes=False, docs_url=None, redoc_url=None, openapi_url=None)
-for router in (reservations.router, orders.router, payments.router, websocket.router):
+for router in (
+    reservations.router, orders.router, payments.router, theme.router,
+    auth.router, platform_api.router, websocket.router,
+):
     app.include_router(router)
+
+# Tenant resolution wraps every request; the single ABAC check runs inside it.
+# The last middleware added is the outermost, so Tenant is added after Authorization.
+app.add_middleware(AuthorizationMiddleware)
+app.add_middleware(TenantMiddleware)
 
 
 if os.getenv("DEV_AUTH") == "1":

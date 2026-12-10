@@ -1,6 +1,6 @@
 # DineHub architecture
 
-DineHub serves Egyptian restaurants. Customers discover branch menus and tables by mood, reserve a specific table, pay a deposit and pre-order. Reception handles seating and checkout, kitchen staff see due orders, and managers operate within their assigned branch. Stage 1 defines the system and relational model. The [v1 contract](api-contract.md) defines the external interfaces.
+DineHub serves Egyptian restaurants. Customers discover branch menus and tables by mood, reserve a specific table, pay a deposit and pre-order. Reception handles seating and checkout, kitchen staff see due orders, and managers operate within their assigned branch. Stage 1 defines the system and relational model. Stage 10 makes one deployment serve many restaurants as tenants; see [multi-tenancy](multi-tenancy.md). The [v1 contract](api-contract.md) defines the external interfaces.
 
 ## Components
 
@@ -15,6 +15,14 @@ DineHub serves Egyptian restaurants. Customers discover branch menus and tables 
 | Redis 7 and BullMQ | Rate limits, best-effort contention reduction, scheduled hints and live invalidations |
 
 Start with one API deployment and one worker deployment sharing PostgreSQL, with separate database roles for runtime access and schema administration. Keep Redis and PostgreSQL on private connections. Use an external identity provider for verified customer phones and staff identities. Use a wallet adapter for provider calls and verified callbacks. Keep signing keys, database credentials and provider credentials in environment-managed secret storage. Store hashes of opaque session tokens and redact phone numbers, credentials and payment data from logs.
+
+## Tenancy
+
+Each restaurant is a tenant row with a slug, a name and a status, plus a theme row carrying its logo, palette, fonts and corner radius. Every domain table carries `tenant_id NOT NULL` with a foreign key and an index, and rows are addressed by the composite `(tenant_id, id)` key. A request resolves its tenant once, from the `/r/<slug>` prefix or the host's first label, in the outermost middleware; a `tenant_id` in the body is never trusted and is audited as a cross-tenant attempt.
+
+Tenant-owned data is reachable only through the repository boundary, which opens a transaction as the unprivileged `dinehub_app` role and publishes the tenant on the connection. Row level security is enabled and forced on every tenant table, with policies on `current_setting('app.tenant_id')`, so a forgotten filter cannot leak a row. Schema changes run as the separate `dinehub_migrator` role; the runtime role is neither a superuser nor `BYPASSRLS`.
+
+Authorization combines RBAC roles — `platform_admin`, `owner`, `manager`, `reception`, `kitchen`, `customer` — with ABAC policies in one Casbin file, enforced in a single middleware: tenant scoping, per-role discount ceilings and shift-scoped refunds. Customer phone, name and email are encrypted per field with `pgcrypto` under an environment key. An append-only `audit_events` table records every denial and every cross-tenant attempt, with a platform-wide view reserved to `platform_admin`.
 
 ## Booking and expiry
 
@@ -35,5 +43,7 @@ Create payment attempts transactionally and call the wallet provider after commi
 ## Operations
 
 Apply the schema with `psql -v ON_ERROR_STOP=1 -f db/schema.sql` to an empty PostgreSQL 16 database. Apply `db/seed.sql` only to a development or test database. The runtime account needs transactional data access plus sequence or function access where applicable. Limit schema changes and provider credentials to the processes that require them.
+
+Set `JWT_SECRET` and `PII_KEY` in every non-development environment; both refuse to start in production without them. Set `DEFAULT_TENANT_SLUG` when a bare host name should serve a specific tenant. Migrations run as `dinehub_migrator`; the API and workers connect as `dinehub_app`.
 
 Track hold expiry lag, booking conflicts, idempotent replay counts, pending wallet reconciliation age and overdue kitchen releases. Use request IDs to correlate logs. Back up PostgreSQL and test point-in-time recovery. After recovery, replay expiry and kitchen scans and reconcile pending payment attempts against the wallet provider. Redis can be rebuilt from durable state and connected clients resynchronize through REST.

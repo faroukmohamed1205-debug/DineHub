@@ -4,6 +4,7 @@ import type { Order, Page } from "../../../../lib/api";
 const uuid = "[0-9a-fA-F-]{36}";
 const routes: Record<string, RegExp[]> = {
   GET: [
+    /^theme$/,
     /^restaurants$/,
     new RegExp(`^restaurants/${uuid}/branches$`),
     new RegExp(`^branches/${uuid}/(availability|kitchen/orders)$`),
