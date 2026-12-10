@@ -27,8 +27,8 @@ TransferStatus = Literal["awaiting_review", "confirmed", "rejected", "expired"]
 # reference and receipt in a single read.
 TRANSFERS = """
 SELECT d.id, d.reservation_id, d.payment_id, d.method::text AS method, d.account_label,
-       d.account_number, d.instapay_address, d.amount_piastres, d.transfer_reference,
-       d.receipt_image_url, (d.receipt_image IS NOT NULL) AS has_receipt_image,
+       d.account_number, d.instapay_address, d.amount_piastres, decrypt_pii(d.transfer_reference_enc) AS transfer_reference,
+       decrypt_pii(d.receipt_url_enc) AS receipt_image_url, (d.receipt_image_enc IS NOT NULL) AS has_receipt_image,
        d.status::text AS status, d.submitted_at, d.reviewed_at, d.rejection_reason,
        r.party_size, lower(r.slot) AS start_at, upper(r.slot) AS end_at,
        r.table_id, t.branch_id,
@@ -99,6 +99,9 @@ async def deposit_methods_endpoint(request: Request):
 
 @router.post("/reservations/{reservationId}/transfer", status_code=201)
 async def submit_transfer(reservationId: UUID, body: TransferReceipt, request: Request, response: Response):
+    reference = body.transferReference.strip()
+    if len(reference) < 4:
+        invalid("A transfer reference must contain at least four characters.")
     image, content_type = body.decoded_receipt
     async with request.state.repo.scoped() as db:
         async with db.transaction():
@@ -109,11 +112,11 @@ async def submit_transfer(reservationId: UUID, body: TransferReceipt, request: R
             booking = await reservation(db, reservationId, lock=True)
             reservation_access(principal, booking)
             existing = await db.fetchrow(
-                "SELECT id, transfer_reference FROM deposit_transfers WHERE reservation_id=$1", reservationId,
+                "SELECT id, decrypt_pii(transfer_reference_enc) AS transfer_reference FROM deposit_transfers WHERE reservation_id=$1", reservationId,
             )
             if existing is not None:
                 # One claim per reservation. A retry of the same claim replays it.
-                if existing["transfer_reference"] == body.transferReference.strip():
+                if existing["transfer_reference"] == reference:
                     response.status_code = 200
                     return transfer_json(await fetch_transfer(db, existing["id"]))
                 raise Problem("TRANSFER_EXISTS", "A transfer has already been claimed for this reservation.")
@@ -140,12 +143,15 @@ async def submit_transfer(reservationId: UUID, body: TransferReceipt, request: R
             # changes its number, reception still sees where this guest was told to pay.
             await db.execute(
                 """INSERT INTO deposit_transfers(id,reservation_id,payment_id,method,account_label,
-                       account_number,instapay_address,amount_piastres,transfer_reference,
-                       receipt_image_url,receipt_image,receipt_content_type)
-                   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)""",
+                       account_number,instapay_address,amount_piastres,transfer_reference_enc,
+                       receipt_url_enc,receipt_image_enc,receipt_content_type)
+                   VALUES($1,$2,$3,$4,$5,$6,$7,$8,
+                          pgp_sym_encrypt($9, current_setting('app.pii_key')),
+                          pgp_sym_encrypt($10, current_setting('app.pii_key')),
+                          pgp_sym_encrypt_bytea($11, current_setting('app.pii_key')), $12)""",
                 transfer_id, reservationId, payment["id"], body.depositMethod, method["account_label"],
                 method["account_number"], method["instapay_address"], payment["amount_piastres"],
-                body.transferReference.strip(), body.receiptImageUrl, image, content_type,
+                reference, body.receiptImageUrl, image, content_type,
             )
             await db.execute("UPDATE reservations SET status='awaiting_review' WHERE id=$1", reservationId)
             row = await fetch_transfer(db, transfer_id)
@@ -160,8 +166,9 @@ async def transfers(request: Request, status: TransferStatus | None = None):
         principal = await actor(request, db)
         require_reviewer(principal)
         return await page(
-            db, request, TRANSFERS + " WHERE ($1::text IS NULL OR d.status::text=$1)",
-            (status,), sort="submitted_at", descending=True, identity=scope(principal), render=transfer_json,
+            db, request, TRANSFERS + """ WHERE ($1::text IS NULL OR d.status::text=$1)
+                   AND ($2::boolean OR t.branch_id=$3)""",
+            (status, principal["role"] == "owner", principal["branch_id"]), sort="submitted_at", descending=True, identity=scope(principal), render=transfer_json,
         )
 
 
@@ -233,7 +240,7 @@ async def receipt(transferId: UUID, request: Request):
     async with request.state.repo.scoped() as db:
         principal = await actor(request, db)
         row = await db.fetchrow(
-            """SELECT reservation_id, receipt_image, receipt_content_type, receipt_image_url
+            """SELECT reservation_id, receipt_image_enc, receipt_content_type, receipt_url_enc
                FROM deposit_transfers WHERE id=$1""", transferId,
         )
         if row is None:
@@ -244,11 +251,17 @@ async def receipt(transferId: UUID, request: Request):
         else:
             require_reviewer(principal)
             check_branch(principal, booking)
-        if row["receipt_image"] is not None:
+        headers = {"Cache-Control": "private, no-store"}
+        if row["receipt_image_enc"] is not None:
+            image = await db.fetchval(
+                "SELECT pgp_sym_decrypt_bytea($1, current_setting('app.pii_key'))", row["receipt_image_enc"],
+            )
             return Response(
-                content=bytes(row["receipt_image"]),
+                content=image,
+                headers=headers,
                 media_type=row["receipt_content_type"] or "application/octet-stream",
             )
-        if row["receipt_image_url"]:
-            return RedirectResponse(row["receipt_image_url"])
+        if row["receipt_url_enc"] is not None:
+            url = await db.fetchval("SELECT decrypt_pii($1)", row["receipt_url_enc"])
+            return RedirectResponse(url, headers=headers)
         missing()

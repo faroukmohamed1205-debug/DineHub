@@ -30,6 +30,7 @@ services:
     environment:
       DINEHUB_ENV: production
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      RECEIPT_RETENTION_DAYS: ${RECEIPT_RETENTION_DAYS:-}
       PII_KEY: ${PII_KEY:?PII_KEY is required}
       FORWARDED_ALLOW_IPS: "*"
       PGHOST: postgres

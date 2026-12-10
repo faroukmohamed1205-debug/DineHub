@@ -23,6 +23,7 @@ import pytest_asyncio
 
 from backend.core import token_hash
 from backend.main import app
+from session_fixtures import guest_customer
 
 pytestmark = pytest.mark.asyncio
 NILE = "10000000-0000-4000-8000-000000000001"
@@ -59,10 +60,11 @@ async def session(*, staff=None, tenant=NILE, branch=BRANCH):
             UUID(tenant), UUID(branch) if branch else None, f"test:{uuid4()}", staff,
         )
         phone = None
+    customer_id = await guest_customer(app.state.db, phone, tenant)
     await app.state.db.execute(
-        """INSERT INTO sessions(tenant_id,token_hash,customer_phone,staff_id,expires_at)
+        """INSERT INTO sessions(tenant_id,token_hash,customer_id,staff_id,expires_at)
            VALUES($1,$2,$3,$4,now()+interval '1 hour')""",
-        UUID(tenant), token_hash(token), phone, staff_id,
+        UUID(tenant), token_hash(token), customer_id, staff_id,
     )
     return token
 

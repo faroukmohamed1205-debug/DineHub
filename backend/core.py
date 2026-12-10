@@ -145,13 +145,14 @@ def reject_constant(value):
 # working; new clients carry a 15 minute JWT instead. The join is tenant-scoped
 # like every other tenant-owned read.
 SESSION_SQL = """
-SELECT s.id, s.customer_phone AS phone, s.staff_id, s.platform_admin_id, s.tenant_id,
+SELECT s.id, decrypt_pii(c.phone_enc) AS phone, s.customer_id, s.staff_id, s.platform_admin_id, s.tenant_id,
        s.expires_at, st.branch_id,
        CASE WHEN s.platform_admin_id IS NOT NULL THEN 'platform_admin'::text
             ELSE st.role::text END AS role,
        (s.platform_admin_id IS NOT NULL) AS platform,
        COALESCE(s.staff_id, s.platform_admin_id) AS actor_id
 FROM sessions s LEFT JOIN staff st ON st.tenant_id = s.tenant_id AND st.id = s.staff_id
+LEFT JOIN customers c ON c.tenant_id = s.tenant_id AND c.id = s.customer_id
 WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()
 AND (s.staff_id IS NULL OR st.enabled)
 """

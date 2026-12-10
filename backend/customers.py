@@ -2,14 +2,14 @@
 
 A customer's phone, name and e-mail are stored as pgcrypto ciphertext under the
 key in ``app.pii_key`` (from the ``PII_KEY`` environment variable). ``phone_hash``
-is a SHA-256 blind index so a returning guest can be found without decrypting
+is a tenant-scoped HMAC-SHA-256 blind index so a returning guest can be found without decrypting
 every row, and the plaintext is never written to disk.
 """
 
 # Encrypt every field in one statement so no caller can accidentally store plaintext.
 ENSURE = """
 INSERT INTO customers(phone_hash, phone_enc, name_enc, email_enc)
-VALUES (digest($1, 'sha256'),
+VALUES (phone_lookup($1, current_tenant()),
         pgp_sym_encrypt($1, current_setting('app.pii_key')),
         CASE WHEN $2::text IS NULL THEN NULL ELSE pgp_sym_encrypt($2, current_setting('app.pii_key')) END,
         CASE WHEN $3::text IS NULL THEN NULL ELSE pgp_sym_encrypt($3, current_setting('app.pii_key')) END)

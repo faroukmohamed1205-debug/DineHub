@@ -96,6 +96,60 @@ Use the password prompts when first provisioning the logins or intentionally rot
 
 The API startup SQL is read-only. Before `SET LOCAL ROLE dinehub_app`, readiness checks the connection and the tenant directory reads only the active tenant ID, slug and name through its view. Request and worker data queries continue to run in tenant-scoped transactions. The API login has no migration-role membership.
 
+### Upgrade guest sessions and deposit receipts
+
+For databases still using `sessions.customer_phone`, stop every API and worker
+process and take a protected backup before upgrading. Apply the role/ownership
+setup above first if the database still uses administrator-owned tables.
+Supply the existing `PII_KEY` and PostgreSQL credentials for
+`dinehub_migration` to an operator process. Use an existing backend Python
+environment or run this command from the built backend image as a separate
+operator job on the database network:
+
+```bash
+dc build api
+# This private operator env file sets PGHOST=postgres, PGDATABASE=dinehub,
+# PGUSER=dinehub_migration, PGPASSWORD, PII_KEY and DINEHUB_ENV=production.
+sudo docker run --rm --network dinehub-prod_default \
+  --env-file /private/operator/dinehub-migration.env dinehub-prod-api \
+  python -m backend.migrate_guest_deposit
+```
+
+Supply the credentials through the operator's secret store or environment and
+keep shell tracing off. Configure PostgreSQL and any monitoring extensions to
+omit bind parameters and request bodies from logs, especially
+`log_parameter_max_length=0` and `log_parameter_max_length_on_error=0`.
+The runner binds the key inside a transaction, assumes `dinehub_migrator`,
+and verifies each tenant's session linkage and each receipt against its old
+value before dropping the plaintext columns. A failure rolls back the entire
+transaction. Correct the cause and rerun with the existing key. A successful
+rerun is safe. PostgreSQL takes exclusive locks during this upgrade, so plan
+the maintenance window with a representative test copy.
+
+Restart with the new API only after verification succeeds. Existing opaque
+guest and staff sessions retain their token hashes and expiry. Fresh installs
+already have the new schema. For an API rollback across this migration, restore
+the pre-upgrade backup in a separate database and account for writes after the
+backup. An older API image expects the dropped columns. Keep the pre-upgrade
+backup isolated under its existing retention policy.
+
+`RECEIPT_RETENTION_DAYS` is empty by default, which disables deletion. For a
+reviewed claim, a configured duration starts at `reviewed_at`. For a closed
+claim that expired without review, it starts at closure. For older expired
+claims with no closure timestamp, it starts when the migration runs.
+Claims awaiting review keep their evidence. Expiry removes the stored
+image and URL, while preserving the encrypted bank reference, payment amount,
+review decision, reviewer, and review time. Set a duration explicitly for the
+deployment and verify it before starting the worker.
+
+Receipt URLs, inline images, and bank references are encrypted with the
+existing `PII_KEY`. An external host controls its own file and deletion.
+Keep the key separately from dumps and protect dumps and physical backups
+under the backup retention policy. Pre-upgrade backups, PostgreSQL WAL, and
+old physical pages can still contain plaintext. A logical dump after the
+migration contains the new schema and ciphertext. Provision the database
+roles before restoring a new dump so its grants can be reapplied.
+
 ### Rollback
 
 Keep the database changes and API login in place. To roll back the API image to the immediately preceding release, stop the API, temporarily restore the column-level lookup needed by that image, and deploy the previous image using the **current** production Compose credentials.
@@ -122,7 +176,9 @@ dc logs -f caddy api web
 On an isolated seeded demo deployment, run the smoke test from the VPS. The SQL provisions two 20-minute sessions for API testing. It emits bearer credentials, so capture them without terminal tracing. The script creates a reservation, verifies the table disappears from availability, records a simulated cash deposit, places an order and cancels the reservation to release the table. Demo audit rows remain in PostgreSQL.
 
 ```bash
-tokens=$(dc exec -T postgres psql -U dinehub -d dinehub -v ON_ERROR_STOP=1 -At < deploy/smoke-sessions.sql) &&
+# Export the isolated demo's PII_KEY privately before running this command.
+tokens=$(sudo --preserve-env=PII_KEY docker compose -p dinehub-prod -f docker-compose.prod.yml \
+  exec -T -e PII_KEY postgres psql -X -q -U dinehub -d dinehub -v ON_ERROR_STOP=1 -At < deploy/smoke-sessions.sql) &&
   SMOKE_CUSTOMER_TOKEN="${tokens%%$'\n'*}" SMOKE_STAFF_TOKEN="${tokens##*$'\n'}" \
   python3 deploy/smoke.py "$ORIGIN"
 unset tokens

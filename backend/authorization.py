@@ -139,7 +139,7 @@ class AuthorizationMiddleware:
         payload = self._payload(body)
         foreign = forged_tenant(payload, tenant.id)
         if foreign is not None:
-            await self._note(repo, principal, scope, path, action, {"crossTenant": True, "forgedTenantId": foreign})
+            await self._note(repo, principal, scope, path, action, {"crossTenant": True, "reason": "tenant override"})
             return await self._reject(scope, send, Problem("FORBIDDEN", "Your role cannot perform this operation."))
 
         shift_open = action == "refund" and await self._shift_open(repo, principal)

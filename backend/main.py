@@ -20,6 +20,7 @@ from .authorization import AuthorizationMiddleware, load_enforcer
 from .config import is_production
 from .core import Problem, error_response, log
 from .middleware import TenantMiddleware
+from .receipt_retention import retention_days
 from .repository import TenantRepository, pii_key
 from .security import signing_secret
 from .tenancy import TenantDirectory
@@ -28,6 +29,7 @@ from .worker import background
 
 @asynccontextmanager
 async def lifespan(app):
+    app.state.receipt_retention_days = retention_days()
     if is_production():
         signing_secret()
         pii_key()
