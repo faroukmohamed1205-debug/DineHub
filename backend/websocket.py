@@ -6,6 +6,8 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from . import audit
+from .authorization import audit_role, role_of
 from .core import CHANNEL, Problem, authenticate, error_response, forbidden, invalid, log, missing, now, unique_fields
 from .reservations import exists, reservation, reservation_access
 
@@ -66,6 +68,48 @@ async def topic_access(db, principal, topic):
         forbidden()
 
 
+def ip_of(ws):
+    for key, value in ws.scope.get("headers", ()):
+        if key == b"x-forwarded-for":
+            return value.decode("latin-1").split(",", 1)[0].strip()
+    client = ws.scope.get("client") or ()
+    return client[0] if client else None
+
+
+async def principal_of(ws, repo, token):
+    """Authenticate inside the tenant boundary and refuse another tenant's token."""
+    async with repo.scoped() as db:
+        principal = await authenticate(db, token)
+        if str(principal.get("tenant_id")) != str(repo.tenant.id):
+            # A socket is not an HTTP request, so the authorization middleware
+            # never sees it; the cross-tenant attempt is appended here instead.
+            await audit.record(
+                db, tenant_id=repo.tenant.id, actor_id=principal.get("actor_id"),
+                role=audit_role(role_of(principal)), ip=ip_of(ws),
+                action="WS /v1/ws -> authenticate",
+                obj={"crossTenant": True, "tokenTenantId": str(principal.get("tenant_id"))},
+                result="deny",
+            )
+            forbidden()
+        return principal
+
+
+async def authorised_topic(ws, repo, token, topic):
+    """Authenticate and authorise a topic on one scoped connection."""
+    async with repo.scoped() as db:
+        principal = await authenticate(db, token)
+        if str(principal.get("tenant_id")) != str(repo.tenant.id):
+            await audit.record(
+                db, tenant_id=repo.tenant.id, actor_id=principal.get("actor_id"),
+                role=audit_role(role_of(principal)), ip=ip_of(ws),
+                action=f"WS /v1/ws {topic} -> read",
+                obj={"crossTenant": True, "tokenTenantId": str(principal.get("tenant_id"))},
+                result="deny",
+            )
+            forbidden()
+        await topic_access(db, principal, topic)
+
+
 @router.websocket("/v1/ws")
 async def websocket(ws: WebSocket):
     if PROTOCOL not in ws.scope.get("subprotocols", []):
@@ -73,8 +117,12 @@ async def websocket(ws: WebSocket):
             Problem("INVALID_REQUEST", "The dinehub.v1 subprotocol is required."), str(uuid4()),
         ))
         return
+    tenant = getattr(ws.state, "tenant", None)
+    if tenant is None:
+        await ws.close(4401)
+        return
     await ws.accept(subprotocol=PROTOCOL)
-    db, redis = ws.app.state.db, ws.app.state.redis
+    repo, redis = ws.app.state.repo_for(tenant), ws.app.state.redis
     command_id = None
     reader = None
     try:
@@ -86,7 +134,7 @@ async def websocket(ws: WebSocket):
             token = first["sessionToken"]
             if not isinstance(token, str):
                 invalid("The session token must be a string.")
-            principal = await authenticate(db, token)
+            principal = await principal_of(ws, repo, token)
         async with redis.pubsub() as pubsub:
             await pubsub.subscribe(CHANNEL)
             await ws.send_json({"type": "authenticated", "id": command_id, "expiresAt": principal["expires_at"].isoformat()})
@@ -95,14 +143,14 @@ async def websocket(ws: WebSocket):
             violations = 0
             reader = asyncio.create_task(command(ws))
             while True:
-                principal = await authenticate(db, token)
+                await principal_of(ws, repo, token)
                 event = await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.25)
                 if event:
                     payload = json.loads(event["data"])
                     topic = payload["topic"]
                     if topic in topics:
                         try:
-                            await topic_access(db, await authenticate(db, token), topic)
+                            await authorised_topic(ws, repo, token, topic)
                         except Problem as exc:
                             if exc.code == "UNAUTHENTICATED":
                                 raise
@@ -131,7 +179,7 @@ async def websocket(ws: WebSocket):
                     topic = body["topic"]
                     if not isinstance(topic, str):
                         invalid("Invalid topic.")
-                    await topic_access(db, await authenticate(db, token), topic)
+                    await authorised_topic(ws, repo, token, topic)
                     if body["type"] == "subscribe":
                         if topic not in topics and len(topics) >= 50:
                             raise Problem("RATE_LIMITED", "The connection already has 50 subscriptions.")
