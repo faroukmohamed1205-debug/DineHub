@@ -7,8 +7,14 @@ app's «ادخل بحساب العرض المحلي» button and the staff dashb
 401 while the menu and the theme loaded fine. These tests are the regression
 guard: the row exists, it is still tenant-scoped, and the route really mints a
 session when DEV_AUTH=1 registers it.
+
+Whether the route is registered is proved by calling it, never by reading
+``app.routes``: FastAPI keeps an included router as one ``_IncludedRouter`` entry
+that carries no path of its own, so the routes inside it are invisible there even
+when the app serves them.
 """
 import importlib
+import os
 from uuid import UUID
 
 import httpx
@@ -51,28 +57,30 @@ def test_the_demo_login_still_cannot_be_pointed_at_another_tenant():
     assert load_enforcer().enforce(subject, foreign, "create") is False
 
 
-def test_the_demo_route_does_not_exist_without_dev_auth():
-    """The row above opens nothing on a real deployment: the route is not there."""
-    import os
+@pytest_asyncio.fixture
+async def plain():
+    """The app a real deployment builds: no ``DEV_AUTH``, so no demo login route."""
+    assert os.getenv("PGDATABASE") or os.getenv("DATABASE_URL"), "Set an isolated seeded test database."
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+            yield http
 
-    if os.getenv("DEV_AUTH") == "1":
-        pytest.skip("This run enables the demo login, so the route is registered.")
-    assert not any(getattr(route, "path", None) == PATH for route in app.routes)
+
+async def test_the_demo_route_does_not_exist_without_dev_auth(plain):
+    """The row above opens nothing on a real deployment: the route is not there."""
+    response = await plain.post(SLUG_PATH, json={"role": "customer"})
+    assert response.status_code == 404, response.text
 
 
 @pytest_asyncio.fixture
 async def demo():
     """The app as DEV_AUTH=1 builds it, with a fresh module so the route registers."""
-    import os
-
     previous = os.environ.get("DEV_AUTH")
     os.environ["DEV_AUTH"] = "1"
     try:
         import backend.main as main
 
         module = importlib.reload(main)
-        assert any(getattr(route, "path", None) == PATH for route in module.app.routes), \
-            "DEV_AUTH=1 should register the demo login"
         async with module.app.router.lifespan_context(module.app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=module.app), base_url="http://test",
