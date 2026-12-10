@@ -1,8 +1,13 @@
 {$DINEHUB_DOMAIN} {
-	@api path /health /v1 /v1/*
+	# The API owns four path families: the health probe, the versioned API, the
+	# tenant-prefixed form of it that the API resolves from the request path, and
+	# the public brand files the clients fetch as plain image requests.
+	@api path /health /assets /assets/* /v1 /v1/* /r/*/v1/* /r/*/assets/*
 	handle @api {
 		reverse_proxy api:3000
 	}
+	# Everything else is the staff and storefront web service; a storefront path
+	# such as /r/<slug> stays here on purpose.
 	handle {
 		reverse_proxy web:3100
 	}
