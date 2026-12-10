@@ -1,22 +1,24 @@
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, BackHandler, Image, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, Branch, deadline, list, request, Reservation, Restaurant, Session, Table } from './api';
 import { Branches, Detail, Restaurants, Search, Tables } from './Discovery';
 import { Login } from './Login';
+import { GuestMenu } from './Menu';
 import { Booking, MyReservations, Preorder, useAction } from './Reservations';
-import { Button, colors, Copy, Loading, Row } from './ui';
+import { ThemeProvider, useTheme } from './theme';
+import { Button, Copy, fade, Loading, Row } from './ui';
 
 type DetailScreen = { name: 'detail'; branch: Branch; table: Table; search: Search };
 type Screen =
-  | { name: 'restaurants' | 'reservations' | 'profile' }
+  | { name: 'menu' | 'restaurants' | 'reservations' | 'profile' }
   | { name: 'login'; next?: Screen }
   | { name: 'branches'; restaurant: Restaurant }
   | { name: 'tables'; branch: Branch; search?: Search }
   | DetailScreen
-  | { name: 'booking' | 'menu'; reservation: Reservation };
+  | { name: 'booking' | 'preorder'; reservation: Reservation };
 
 const storageKey = 'customer-session';
 function useHoldRelease(token: string | undefined, onUnauthorized: () => void) {
@@ -107,20 +109,36 @@ function useHoldRelease(token: string | undefined, onUnauthorized: () => void) {
   return { now, track, errors };
 }
 
+function useLayout() {
+  const { theme } = useTheme();
+  return useMemo(() => StyleSheet.create({
+    root: { flex: 1, backgroundColor: theme.bg, direction: 'rtl' },
+    frame: { flex: 1, width: '100%', maxWidth: 620, alignSelf: 'center', direction: 'rtl' },
+    header: { minHeight: 64, paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: 1, borderColor: fade(theme.text, 0.14) },
+    brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    logo: { width: 34, height: 34, borderRadius: 17, backgroundColor: fade(theme.text, 0.08) },
+    content: { padding: 20, gap: 14 },
+    footer: { borderTopWidth: 1, borderColor: fade(theme.text, 0.14), padding: 12, alignItems: 'center', backgroundColor: theme.surface },
+  }), [theme]);
+}
+
 export default function App() {
-  return <SafeAreaProvider><CustomerApp /></SafeAreaProvider>;
+  return <SafeAreaProvider><ThemeProvider><CustomerApp /></ThemeProvider></SafeAreaProvider>;
 }
 function CustomerApp() {
-  const [history, setHistory] = useState<Screen[]>([{ name: 'login' }]);
+  // The storefront opens on the tenant's menu: no splash, no intro, no signup.
+  const [history, setHistory] = useState<Screen[]>([{ name: 'menu' }]);
   const screen = history[history.length - 1];
   const [session, setSession] = useState<Session>();
   const [ready, setReady] = useState(Platform.OS === 'web');
   const token = session?.sessionToken;
   const keys = useRef(new Map<string, string>());
+  const { tenant, theme } = useTheme();
+  const styles = useLayout();
   const clear = useCallback(() => {
     setSession(undefined);
     keys.current.clear();
-    setHistory([{ name: 'login' }]);
+    setHistory([{ name: 'menu' }]);
     if (Platform.OS !== 'web') void SecureStore.deleteItemAsync(storageKey).catch(() => undefined);
   }, []);
   const hold = useHoldRelease(token, clear);
@@ -135,7 +153,6 @@ function CustomerApp() {
       const saved: Session = JSON.parse(value);
       if (saved.principal.type === 'customer' && Date.parse(saved.expiresAt) > Date.now()) {
         setSession(saved);
-        setHistory([{ name: 'restaurants' }]);
       }
     }).catch(() => undefined).finally(() => {
       if (active) setReady(true);
@@ -159,7 +176,7 @@ function CustomerApp() {
     setHistory(screens => [...screens, next]);
   }
   function tab(next: Screen) {
-    if (next.name !== 'restaurants' && !session) {
+    if (next.name !== 'restaurants' && next.name !== 'menu' && !session) {
       push({ name: 'login', next });
       return;
     }
@@ -173,7 +190,7 @@ function CustomerApp() {
     const next = screen.name === 'login' ? screen.next : undefined;
     setHistory(screens => next && screens.length > 1 ?
       (screens[screens.length - 2] === next ? screens.slice(0, -1) : [...screens.slice(0, -1), next]) :
-      [{ name: 'restaurants' }]);
+      [{ name: 'menu' }]);
   }
   function book(detail: DetailScreen) {
     if (!token) {
@@ -214,8 +231,11 @@ function CustomerApp() {
   let content;
   if (!ready) content = <Loading />;
   else switch (screen.name) {
+    case 'menu':
+      content = <GuestMenu token={token} onBook={() => tab(browse)} />;
+      break;
     case 'login':
-      content = <Login onLogin={login} onBrowse={history.length === 1 ? () => tab(browse) : undefined} />;
+      content = <Login onLogin={login} onBrowse={() => tab(browse)} />;
       break;
     case 'restaurants':
       content = <Restaurants choose={restaurant => push({ name: 'branches', restaurant })} />;
@@ -237,9 +257,9 @@ function CustomerApp() {
     case 'booking':
       content = token && <Booking key={screen.reservation.id} initial={screen.reservation} token={token}
         now={hold.now} track={hold.track} releaseError={hold.errors[screen.reservation.id]}
-        menu={reservation => push({ name: 'menu', reservation })} />;
+        menu={reservation => push({ name: 'preorder', reservation })} />;
       break;
-    case 'menu':
+    case 'preorder':
       content = token && <Preorder reservation={screen.reservation} token={token} />;
       break;
     case 'profile':
@@ -253,11 +273,14 @@ function CustomerApp() {
       break;
   }
   const inCatalog = ['restaurants', 'branches', 'tables', 'detail'].includes(screen.name);
-  const inReservations = ['reservations', 'booking', 'menu'].includes(screen.name);
+  const inReservations = ['reservations', 'booking', 'preorder'].includes(screen.name);
   return <SafeAreaView style={styles.root}>
     <View style={styles.frame}>
       <View style={styles.header}>
-        <Copy tone="brand">داين هب</Copy>
+        <View style={styles.brand}>
+          {!!theme.logoUrl && <Image accessibilityLabel={tenant.name} source={{ uri: theme.logoUrl }} style={styles.logo} />}
+          <Copy tone="brand">{tenant.name}</Copy>
+        </View>
         {history.length > 1 && <Button label="رجوع" onPress={back} secondary />}
       </View>
       <ScrollView key={screen.name} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -265,6 +288,7 @@ function CustomerApp() {
       </ScrollView>
       {ready && screen.name !== 'login' && <View style={styles.footer}>
         <Row>
+          <Button label="المنيو" selected={screen.name === 'menu'} secondary onPress={() => tab({ name: 'menu' })} />
           <Button label="المطاعم" selected={inCatalog} secondary onPress={() => tab(browse)} />
           <Button label="حجوزاتي" selected={inReservations} secondary onPress={() => tab({ name: 'reservations' })} />
           <Button label="حسابي" selected={screen.name === 'profile'} secondary onPress={() => tab({ name: 'profile' })} />
@@ -273,11 +297,3 @@ function CustomerApp() {
     </View>
   </SafeAreaView>;
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.background, direction: 'rtl' },
-  frame: { flex: 1, width: '100%', maxWidth: 620, alignSelf: 'center', direction: 'rtl' },
-  header: { minHeight: 64, paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: 1, borderColor: colors.border },
-  content: { padding: 20, gap: 14 },
-  footer: { borderTopWidth: 1, borderColor: colors.border, padding: 12, alignItems: 'center', backgroundColor: colors.white },
-});
