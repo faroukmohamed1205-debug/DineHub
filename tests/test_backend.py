@@ -18,6 +18,8 @@ pytestmark = pytest.mark.asyncio
 BRANCH = "20000000-0000-4000-8000-000000000001"
 TABLE = "30000000-0000-4000-8000-000000000001"
 MENU = "40000000-0000-4000-8000-000000000001"
+# The sitting length the server applies when the customer only picks a start time.
+SITTING_MINUTES = 90
 
 
 @pytest_asyncio.fixture
@@ -52,10 +54,18 @@ def headers(token, key=None):
 
 def booking_body(*, minutes=10):
     # Unique timestamps let concurrent and repeated test runs share a disposable DB.
+    # The customer picks a start time only: the sitting length is the server's default.
     start = datetime.now(UTC) + timedelta(minutes=minutes, microseconds=secrets.randbelow(500000))
+    return {"tableId": TABLE, "partySize": 2, "slot": {"startAt": start.isoformat()}}
+
+
+def search_window(body):
+    """The availability query still asks for a window; the app derives it the same way."""
+    start = datetime.fromisoformat(body["slot"]["startAt"])
     return {
-        "tableId": TABLE, "partySize": 2,
-        "slot": {"startAt": start.isoformat(), "endAt": (start + timedelta(milliseconds=1)).isoformat()},
+        "startAt": body["slot"]["startAt"],
+        "endAt": (start + timedelta(minutes=SITTING_MINUTES)).isoformat(),
+        "partySize": 2,
     }
 
 
@@ -74,8 +84,12 @@ async def test_concurrent_booking_allows_exactly_one(client):
     winner = next(index for index, response in enumerate(responses) if response.status_code == 201)
     assert responses[1 - winner].json()["error"]["code"] == "SLOT_UNAVAILABLE"
     payload = responses[winner].json()
+    assert payload["status"] == "held"
+    assert payload["durationMinutes"] == SITTING_MINUTES
     row = await app.state.db.fetchrow("SELECT id,expires_at-created_at AS duration FROM reservations WHERE id=$1", UUID(payload["id"]))
     assert row["duration"] == timedelta(minutes=15)
+    # The Redis hold covers the slot the server actually wrote, not the one the
+    # client implied, so the key is read back from the response.
     hold = f"dinehub:hold:{TABLE}:{payload['slot']['startAt']}:{payload['slot']['endAt']}"
     assert 590 < await app.state.redis.ttl(hold) <= 600
 
@@ -92,7 +106,7 @@ async def test_cash_booking_through_kitchen_and_checkout(client):
     assert reserved.status_code == 201, reserved.text
     booking = reserved.json()
     path = f"/v1/reservations/{booking['id']}"
-    room = await client.get(f"/v1/branches/{BRANCH}/availability", params={**body["slot"], "partySize": 2})
+    room = await client.get(f"/v1/branches/{BRANCH}/availability", params=search_window(body))
     assert room.status_code == 200 and TABLE not in {row["id"] for row in room.json()["items"]}
     deposit = await client.post(path + "/payments", json={"purpose": "deposit", "method": "cash"}, headers=headers(manager, uuid4()))
     assert deposit.status_code == 201 and deposit.json()["amountPiastres"] == booking["depositPiastres"], deposit.text
@@ -156,6 +170,12 @@ async def test_public_pagination_and_strict_inputs(client):
         await client.request("GET", path, json={}),
         await client.get(path + "?cursor=bad"),
         await client.post("/v1/sessions", json={"identityToken": "invalid", "extra": "invalid"}),
+        # A customer no longer names the end of the slot: the field is refused.
+        await client.post(
+            "/v1/reservations",
+            json={"tableId": TABLE, "partySize": 2, "slot": {"startAt": (datetime.now(UTC) + timedelta(minutes=9)).isoformat(), "endAt": (datetime.now(UTC) + timedelta(minutes=99)).isoformat()}},
+            headers=headers(await session(), uuid4()),
+        ),
     ):
         assert invalid_request.status_code == 400 and invalid_request.json()["error"]["code"] == "INVALID_REQUEST"
 
