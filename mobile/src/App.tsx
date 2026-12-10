@@ -1,7 +1,8 @@
+import { useGuestCopy } from './guestCopy';
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Image, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Image, Platform, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, Branch, deadline, list, request, Reservation, Restaurant, Session, Table } from './api';
 import { Branches, Detail, Restaurants, Search, Tables } from './Discovery';
@@ -114,22 +115,25 @@ function useHoldRelease(token: string | undefined, onUnauthorized: () => void) {
 }
 
 function useLayout() {
-  const { theme } = useTheme();
+  const { theme, language } = useTheme();
+  const direction = language === 'ar' ? 'rtl' : 'ltr';
   return useMemo(() => StyleSheet.create({
-    root: { flex: 1, backgroundColor: theme.bg, direction: 'rtl' },
-    frame: { flex: 1, width: '100%', maxWidth: 620, alignSelf: 'center', direction: 'rtl' },
+    root: { flex: 1, backgroundColor: theme.bg, direction },
+    frame: { flex: 1, width: '100%', maxWidth: 620, alignSelf: 'center', direction },
     header: { minHeight: 64, paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: 1, borderColor: fade(theme.text, 0.14) },
-    brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    logo: { width: 34, height: 34, borderRadius: 17, backgroundColor: fade(theme.text, 0.08) },
+    brand: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 },
+    preferences: { paddingHorizontal: 20, paddingVertical: 8, backgroundColor: theme.surface },
+    logo: { width: 34, height: 34, borderRadius: 17, resizeMode: 'contain', backgroundColor: fade(theme.text, 0.08) },
     content: { padding: 20, gap: 14 },
     footer: { borderTopWidth: 1, borderColor: fade(theme.text, 0.14), padding: 12, alignItems: 'center', backgroundColor: theme.surface },
-  }), [theme]);
+  }), [theme, direction]);
 }
 
 export default function App() {
   return <SafeAreaProvider><ThemeProvider><CustomerApp /></ThemeProvider></SafeAreaProvider>;
 }
 function CustomerApp() {
+  const { t } = useGuestCopy();
   // The storefront opens on the tenant's menu: no splash, no intro, no signup.
   const [history, setHistory] = useState<Screen[]>([{ name: 'menu' }]);
   const screen = history[history.length - 1];
@@ -137,7 +141,8 @@ function CustomerApp() {
   const [ready, setReady] = useState(Platform.OS === 'web');
   const token = session?.sessionToken;
   const keys = useRef(new Map<string, string>());
-  const { tenant, theme } = useTheme();
+  const { tenant, theme, language, dark, preferencesReady, toggleLanguage, toggleMode, ready: themeReady, error: themeError, refresh: refreshTheme } = useTheme();
+  const en = language === 'en';
   const styles = useLayout();
   const clear = useCallback(() => {
     setSession(undefined);
@@ -240,7 +245,11 @@ function CustomerApp() {
   }
 
   let content;
-  if (!ready) content = <Loading />;
+  if (screen.name === 'menu' && !themeReady) content = themeError ? <>
+    <Copy tone="error">{en ? 'Could not load the restaurant.' : 'تعذّر تحميل بيانات المطعم.'}</Copy>
+    <Button label={t('جرّب تاني')} onPress={refreshTheme} secondary />
+  </> : <Loading />;
+  else if (!ready && screen.name !== 'menu') content = <Loading />;
   else switch (screen.name) {
     case 'menu':
       content = <GuestMenu token={token} onBook={() => tab(browse)} />;
@@ -275,34 +284,41 @@ function CustomerApp() {
       break;
     case 'profile':
       content = <>
-        <Copy tone="title">حسابي</Copy>
-        <Copy tone="muted">رقم الموبايل المسجّل</Copy>
+        <Copy tone="title">{t('حسابي')}</Copy>
+        <Copy tone="muted">{t('رقم الموبايل المسجّل')}</Copy>
         {session?.principal.type === 'customer' && <Copy>{'\u2066' + session.principal.phone + '\u2069'}</Copy>}
-        {logout.error && <Copy tone="error">{logout.error}</Copy>}
-        <Button label="تسجيل الخروج" onPress={signOut} disabled={logout.busy} />
+        {logout.error && <Copy tone="error">{t(logout.error)}</Copy>}
+        <Button label={t('تسجيل الخروج')} onPress={signOut} disabled={logout.busy} />
       </>;
       break;
   }
   const inCatalog = ['restaurants', 'branches', 'tables', 'detail'].includes(screen.name);
   const inReservations = ['reservations', 'booking', 'preorder'].includes(screen.name);
   return <SafeAreaView style={styles.root}>
+    <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
     <View style={styles.frame}>
       <View style={styles.header}>
         <View style={styles.brand}>
           {!!theme.logoUrl && <Image accessibilityLabel={tenant.name} source={{ uri: theme.logoUrl }} style={styles.logo} />}
-          <Copy tone="brand">{tenant.name}</Copy>
+          {themeReady && <Copy tone="brand">{tenant.name}</Copy>}
         </View>
-        {history.length > 1 && <Button label="رجوع" onPress={back} secondary />}
+        {history.length > 1 && <Button label={t('رجوع')} onPress={back} secondary />}
+      </View>
+      <View style={styles.preferences}>
+        <Row>
+          <Button label={en ? 'العربية' : 'English'} onPress={toggleLanguage} disabled={!preferencesReady} secondary />
+          <Button label={en ? 'Dark mode' : 'الوضع الداكن'} onPress={toggleMode} disabled={!preferencesReady} selected={dark} secondary />
+        </Row>
       </View>
       <ScrollView key={screen.name} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {content}
       </ScrollView>
       {ready && screen.name !== 'login' && <View style={styles.footer}>
         <Row>
-          <Button label="المنيو" selected={screen.name === 'menu'} secondary onPress={() => tab({ name: 'menu' })} />
-          <Button label="المطاعم" selected={inCatalog} secondary onPress={() => tab(browse)} />
-          <Button label="حجوزاتي" selected={inReservations} secondary onPress={() => tab({ name: 'reservations' })} />
-          <Button label="حسابي" selected={screen.name === 'profile'} secondary onPress={() => tab({ name: 'profile' })} />
+          <Button label={t('المنيو')} selected={screen.name === 'menu'} secondary onPress={() => tab({ name: 'menu' })} />
+          <Button label={t('المطاعم')} selected={inCatalog} secondary onPress={() => tab(browse)} />
+          <Button label={t('حجوزاتي')} selected={inReservations} secondary onPress={() => tab({ name: 'reservations' })} />
+          <Button label={t('حسابي')} selected={screen.name === 'profile'} secondary onPress={() => tab({ name: 'profile' })} />
         </Row>
       </View>}
     </View>

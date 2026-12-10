@@ -24,10 +24,10 @@ const methodLabels: Record<string, string> = {
 };
 
 const tableStates = {
-  available: { label: "متاحة", colors: "border-emerald-200 bg-emerald-50 text-emerald-900" },
-  held: { label: "محجوزة مؤقتًا", colors: "border-amber-200 bg-amber-50 text-amber-900" },
-  booked: { label: "محجوزة", colors: "border-blue-200 bg-blue-50 text-blue-900" },
-  seated: { label: "مشغولة", colors: "border-violet-200 bg-violet-50 text-violet-900" },
+  available: { label: "متاحة", colors: "status-tone status-emerald" },
+  held: { label: "محجوزة مؤقتًا", colors: "status-tone status-amber" },
+  booked: { label: "محجوزة", colors: "status-tone status-blue" },
+  seated: { label: "مشغولة", colors: "status-tone status-violet" },
 };
 
 // The receipt endpoint needs the staff token, which an <img> tag cannot send, so the

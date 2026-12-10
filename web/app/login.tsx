@@ -72,7 +72,7 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
       <div className="grid w-full overflow-hidden border border-line bg-panel shadow-lg md:grid-cols-2" style={{ borderRadius: "var(--dh-radius)" }}>
         <section
           className="flex flex-col justify-between gap-12 p-9 md:p-12"
-          style={{ backgroundColor: "var(--dh-primary)", color: "var(--dh-surface)" }}
+          style={{ backgroundColor: "var(--dh-primary)", color: "var(--dh-on-primary, var(--dh-surface))" }}
         >
           <div className="flex items-center gap-3 text-lg font-bold">
             {theme.logoUrl

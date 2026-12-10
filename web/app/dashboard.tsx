@@ -99,15 +99,15 @@ const reservationLabels: Record<ReservationStatus, string> = {
 };
 
 const reservationChips: Record<ReservationStatus, string> = {
-  held: "border-amber-200 bg-amber-50 text-amber-900",
-  awaiting_transfer: "border-amber-200 bg-amber-50 text-amber-900",
-  awaiting_review: "border-amber-200 bg-amber-50 text-amber-900",
-  confirmed: "border-blue-200 bg-blue-50 text-blue-900",
-  seated: "border-violet-200 bg-violet-50 text-violet-900",
-  completed: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  held: "status-tone status-amber",
+  awaiting_transfer: "status-tone status-amber",
+  awaiting_review: "status-tone status-amber",
+  confirmed: "status-tone status-blue",
+  seated: "status-tone status-violet",
+  completed: "status-tone status-emerald",
   cancelled: "border-line bg-panel text-muted",
   expired: "border-line bg-panel text-muted",
-  rejected: "border-rose-200 bg-rose-50 text-rose-900",
+  rejected: "status-tone status-rose",
 };
 
 const depositLabels: Record<DashboardDeposit["status"], string> = {
@@ -126,11 +126,11 @@ const orderLabels: Record<OrderStatus, string> = {
 };
 
 const orderChips: Record<OrderStatus, string> = {
-  placed: "border-amber-200 bg-amber-50 text-amber-900",
-  preparing: "border-blue-200 bg-blue-50 text-blue-900",
-  ready: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  placed: "status-tone status-amber",
+  preparing: "status-tone status-blue",
+  ready: "status-tone status-emerald",
   served: "border-line bg-panel text-muted",
-  cancelled: "border-rose-200 bg-rose-50 text-rose-900",
+  cancelled: "status-tone status-rose",
 };
 
 // `zone` is the table's mood in the schema, which is the only grouping the data
@@ -144,9 +144,9 @@ const zoneLabels: Record<string, string> = {
 };
 
 const tableStates: Record<DashboardTable["state"], { label: string; colors: string }> = {
-  occupied: { label: "مشغولة", colors: "border-violet-200 bg-violet-50 text-violet-900" },
-  held: { label: "محجوزة", colors: "border-amber-200 bg-amber-50 text-amber-900" },
-  free: { label: "متاحة", colors: "border-emerald-200 bg-emerald-50 text-emerald-900" },
+  occupied: { label: "مشغولة", colors: "status-tone status-violet" },
+  held: { label: "محجوزة", colors: "status-tone status-amber" },
+  free: { label: "متاحة", colors: "status-tone status-emerald" },
 };
 
 const methodLabels: Record<string, string> = {
@@ -331,7 +331,7 @@ export function Dashboard({ session, branch, onExpired }: { session: Session; br
                 </p>
                 {row.rejectionReason && <p className="text-sm">سبب الرفض: {row.rejectionReason}</p>}
               </div>
-              <Chip colors={row.status === "confirmed" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-rose-200 bg-rose-50 text-rose-900"}>
+              <Chip colors={row.status === "confirmed" ? "status-tone status-emerald" : "status-tone status-rose"}>
                 {depositLabels[row.status]}
               </Chip>
             </article>

@@ -139,10 +139,11 @@ export function describe(error: unknown) {
     : "تعذّر الاتصال بالخدمة. حاول مرة أخرى.";
 }
 
-export function money(piastres: number) {
+export function money(piastres: number, language: "ar" | "en" = "ar") {
   const amount = BigInt(piastres);
-  const format = new Intl.NumberFormat("ar-EG", { style: "currency", currency: "EGP" });
-  const fraction = new Intl.NumberFormat("ar-EG", { minimumIntegerDigits: 2 });
+  const locale = language === "ar" ? "ar-EG" : "en-EG";
+  const format = new Intl.NumberFormat(locale, { style: "currency", currency: "EGP" });
+  const fraction = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2 });
   return format.formatToParts(amount / 100n).map(part =>
     part.type === "fraction" ? fraction.format(amount % 100n) : part.value
   ).join("");
