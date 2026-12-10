@@ -1,17 +1,30 @@
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useRef, useState } from 'react';
-import { Linking } from 'react-native';
-import { deadline, demo, list, MenuItem, message, money, Order, Payment, request, Reservation, slotLabel } from './api';
+import { Image, Linking } from 'react-native';
+import {
+  apiOrigin, deadline, demo, DepositAttempt, DepositMethod, DepositMethodType, list, MenuItem, message, money,
+  Order, Payment, request, Reservation, slotLabel,
+} from './api';
 import { LoadState } from './Discovery';
 import { useRead } from './hooks';
-import { Button, Card, Copy, Row } from './ui';
+import { Button, Card, Copy, Input, Row } from './ui';
 
-const statusLabels = {
-  pending: 'مستني التأكيد', confirmed: 'مؤكد', seated: 'وصلت المطعم',
-  completed: 'خلص', cancelled: 'اتلغى', expired: 'مهلته خلصت',
+const statusLabels: Record<Reservation['status'], string> = {
+  held: 'مستني تأكيد العربون',
+  awaiting_transfer: 'مستني تحويل العربون',
+  awaiting_review: 'التحويل تحت المراجعة',
+  confirmed: 'مؤكد',
+  seated: 'وصلت المطعم',
+  completed: 'خلص',
+  cancelled: 'اتلغى',
+  expired: 'مهلته خلصت',
+  rejected: 'التحويل اترفض',
 };
 const orderLabels = { placed: 'اتسجل', preparing: 'بيتحضّر', ready: 'جاهز', served: 'اتقدّم', cancelled: 'اتلغى' };
 const egyptianNumber = new Intl.NumberFormat('ar-EG', { minimumIntegerDigits: 2, useGrouping: false });
+const clock = (seconds: number) => egyptianNumber.format(Math.floor(seconds / 60)) + ':' + egyptianNumber.format(seconds % 60);
+// The tenant's QR may be an absolute URL or a path on our own API origin.
+const qrUri = (url: string) => /^https?:\/\//i.test(url) ? url : (apiOrigin ?? '').replace(/\/$/, '') + url;
 export function useAction() {
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -43,6 +56,8 @@ export function MyReservations({ token, choose }: { token: string; choose: (rese
         <Copy tone="heading">{statusLabels[reservation.status]}</Copy>
         <Copy>{slotLabel(reservation.slot)} · {reservation.partySize} أشخاص</Copy>
         <Copy>مقدّم الحجز: {money(reservation.depositPiastres)}</Copy>
+        {reservation.status === 'rejected' && !!reservation.depositTransfer?.rejectionReason &&
+          <Copy tone="error">سبب الرفض: {reservation.depositTransfer.rejectionReason}</Copy>}
         <Button label="تفاصيل الحجز" onPress={() => choose(reservation)} secondary />
       </Card>)}
   </>;
@@ -57,30 +72,72 @@ export function Booking({ initial, token, now, menu, track, releaseError }: {
   const result = useRead(load, 3500);
   const [updated, setUpdated] = useState<Reservation>();
   const reservation = updated ?? result.data ?? initial;
+  // Two windows belong to the guest: the 15 minute search hold and the longer
+  // transfer window. While reception reviews there is no deadline at all.
+  const held = reservation.status === 'held';
+  const transferring = reservation.status === 'awaiting_transfer';
   const seconds = Math.max(0, Math.ceil((deadline(reservation) - now) / 1000));
-  const pending = reservation.status === 'pending';
-  const paymentRead = useCallback((signal: AbortSignal) => pending ?
-    list<Payment>(path + '/payments', { token, signal }) : Promise.resolve([]), [path, token, pending]);
-  const payments = useRead(paymentRead, pending && seconds > 0 ? 3500 : undefined);
-  const [attempt, setAttempt] = useState<Payment>();
+  const paymentRead = useCallback((signal: AbortSignal) => held || transferring ?
+    list<Payment>(path + '/payments', { token, signal }) : Promise.resolve([]), [path, token, held, transferring]);
+  const payments = useRead(paymentRead, (held && seconds > 0) || transferring ? 3500 : undefined);
+  const [attempt, setAttempt] = useState<DepositAttempt>();
   const deposit = payments.data?.find(payment => payment.purpose === 'deposit' && ['pending', 'paid'].includes(payment.status))
     ?? (attempt && (payments.data?.find(payment => payment.id === attempt.id) ?? attempt));
-  const paymentKey = useRef(randomUUID());
+  // The accounts and QR images are the tenant's own, served by the API.
+  const methodsRead = useCallback((signal: AbortSignal) => transferring ?
+    list<DepositMethod>('/v1/deposit-methods', { signal }) : Promise.resolve([]), [transferring]);
+  const methods = useRead(methodsRead);
+  const [method, setMethod] = useState<DepositMethodType>();
+  const [reference, setReference] = useState('');
+  const [receipt, setReceipt] = useState('');
+  const [formError, setFormError] = useState<string>();
+  const paymentKeys = useRef(new Map<string, string>());
   const action = useAction();
+  const claim = useAction();
   const [confirm, setConfirm] = useState(false);
-  function createPayment() {
+  function paymentKey(kind: string) {
+    const key = paymentKeys.current.get(kind) ?? randomUUID();
+    paymentKeys.current.set(kind, key);
+    return key;
+  }
+  function createPayment(kind: 'wallet' | 'transfer') {
     return action.run(async () => {
       if (Date.now() >= deadline(reservation)) return;
       try {
-        const payment = await request<Payment>(path + '/payments', {
-          method: 'POST', token, key: paymentKey.current, body: { purpose: 'deposit', method: 'wallet' },
+        const payment = await request<DepositAttempt>(path + '/payments', {
+          method: 'POST', token, key: paymentKey(kind), body: { purpose: 'deposit', method: kind },
         });
         setAttempt(payment);
-        if (payment.status !== 'pending' && payment.status !== 'paid') paymentKey.current = randomUUID();
+        if (payment.status !== 'pending' && payment.status !== 'paid') paymentKeys.current.delete(kind);
       } finally {
         payments.refresh();
         result.refresh();
       }
+    });
+  }
+  function submitTransfer() {
+    if (!deposit || !method) return;
+    const transferReference = reference.trim();
+    const receiptImageUrl = receipt.trim();
+    if (transferReference.length < 4 || transferReference.length > 64) {
+      setFormError('اكتب رقم العملية أو المرجع من البنك (٤ حروف على الأقل).');
+      return;
+    }
+    if (!/^(https?:\/\/|\/)/i.test(receiptImageUrl)) {
+      setFormError('حط لينك صورة الإيصال (https://…).');
+      return;
+    }
+    setFormError(undefined);
+    void claim.run(async () => {
+      await request(path + '/transfer', {
+        method: 'POST', token,
+        body: { paymentId: deposit.id, depositMethod: method, transferReference, receiptImageUrl },
+      });
+      setReference('');
+      setReceipt('');
+      setMethod(undefined);
+      payments.refresh();
+      result.refresh();
     });
   }
   function cancel() {
@@ -99,32 +156,74 @@ export function Booking({ initial, token, now, menu, track, releaseError }: {
       await Linking.openURL(deposit.checkoutUrl);
     });
   }
+  const cancellable = held || transferring ? seconds > 0 : ['awaiting_review', 'confirmed'].includes(reservation.status);
   return <>
     <Copy tone="title">تفاصيل الحجز</Copy>
     <Card>
       <Copy tone="heading">{statusLabels[reservation.status]}</Copy>
       <Copy>{slotLabel(reservation.slot)} · {reservation.partySize} أشخاص</Copy>
+      <Copy>مدة القعدة: {egyptianNumber.format(reservation.durationMinutes)} دقيقة</Copy>
       <Copy>مقدّم الحجز: {money(reservation.depositPiastres)}</Copy>
     </Card>
-    {pending && <Card>
+    {held && <Card>
       <Copy tone="heading">{seconds ? 'الوقت الباقي لتأكيد الحجز' : 'مهلة الحجز خلصت'}</Copy>
       {seconds > 0 ? <>
-        <Copy tone="title">{egyptianNumber.format(Math.floor(seconds / 60))}:{egyptianNumber.format(seconds % 60)}</Copy>
-        {demo ? <Copy>ادفع المقدّم نقدًا عند الاستقبال، وبعد تأكيده تقدر تطلب من المنيو.</Copy> :
-          deposit?.status === 'pending' ? (deposit.checkoutUrl ?
-          <Button label="افتح صفحة الدفع" onPress={checkout} disabled={action.busy} /> :
-          <Copy>جاري تجهيز الدفع بالمحفظة…</Copy>) :
-          deposit?.status === 'paid' ? <Copy>تم الدفع. جاري تحديث الحجز…</Copy> :
-          <Button label="ادفع المقدّم بالمحفظة" onPress={createPayment} disabled={action.busy || !payments.data} />}
+        <Copy tone="title">{clock(seconds)}</Copy>
+        {demo ? <Copy>ادفع المقدّم نقدًا عند الاستقبال، وبعد تأكيده تقدر تطلب من المنيو.</Copy> : <>
+          <Copy tone="muted">اختار طريقة دفع المقدّم: المحفظة أو تحويل على حساب المطعم.</Copy>
+          {deposit?.status === 'pending' && deposit.checkoutUrl ?
+            <Button label="افتح صفحة الدفع" onPress={checkout} disabled={action.busy} /> :
+            deposit?.status === 'pending' && attempt?.method === 'transfer' ? <Copy>جاري تجهيز التحويل…</Copy> :
+            deposit?.status === 'paid' ? <Copy>تم الدفع. جاري تحديث الحجز…</Copy> : <>
+              <Button label="ادفع المقدّم بالمحفظة" onPress={() => createPayment('wallet')} disabled={action.busy || !payments.data} />
+              <Button label="حوّل المقدّم على حساب المطعم" onPress={() => createPayment('transfer')} disabled={action.busy || !payments.data} secondary />
+            </>}
+        </>}
         {payments.error && <LoadState error={payments.error} refresh={payments.refresh} />}
       </> : <Copy tone="muted">جاري تحديث الحجز وإتاحة الترابيزة.</Copy>}
       {releaseError && seconds === 0 && <Copy tone="error">{releaseError}</Copy>}
+    </Card>}
+    {transferring && <Card>
+      <Copy tone="heading">{seconds ? 'حوّل المقدّم وسجّل الإيصال' : 'مهلة التحويل خلصت'}</Copy>
+      {seconds > 0 ? <>
+        <Copy tone="title">{clock(seconds)}</Copy>
+        <Copy>حوّل {money(reservation.depositPiastres)} على الحساب اللي يناسبك، وبعدها سجّل رقم العملية وحط لينك صورة الإيصال.</Copy>
+        {!methods.data ? <LoadState error={methods.error} refresh={methods.refresh} /> :
+          methods.data.length === 0 ? <Copy tone="error">المطعم لسه مضبطش حسابات التحويل. كلم الاستقبال.</Copy> :
+          methods.data.map(item => <Card key={item.method}>
+            <Copy tone="heading">{item.accountLabel}</Copy>
+            <Copy>{item.method === 'instapay' ? item.instapayAddress : item.accountNumber}</Copy>
+            {!!item.qrImageUrl && <Image accessibilityLabel={'QR ' + item.accountLabel} source={{ uri: qrUri(item.qrImageUrl) }}
+              style={{ width: 160, height: 160, borderRadius: 12 }} />}
+            {!!item.qrImageUrl && /^https:\/\//i.test(qrUri(item.qrImageUrl)) &&
+              <Button label="افتح صورة الـQR" onPress={() => void Linking.openURL(qrUri(item.qrImageUrl))} secondary />}
+            <Button label={method === item.method ? 'الطريقة المختارة' : 'اختار الطريقة دي'}
+              selected={method === item.method} onPress={() => setMethod(item.method)} secondary />
+          </Card>)}
+        <Input label="رقم العملية أو المرجع من البنك" value={reference} onChangeText={setReference} />
+        <Input label="لينك صورة الإيصال (https://…)" value={receipt} onChangeText={setReceipt} />
+        <Copy tone="muted">التطبيق بيبعت لينك الصورة. لو الإيصال على تليفونك ارفعه على أي مساحة صور وانسخ اللينك.</Copy>
+        {(formError || claim.error) && <Copy tone="error">{formError ?? claim.error}</Copy>}
+        <Button label={claim.busy ? 'جاري التسجيل…' : 'سجّل التحويل'}
+          disabled={claim.busy || !method || !deposit} onPress={submitTransfer} />
+        {!deposit && <Copy tone="muted">مفيش دفعة تحويل مفتوحة للحجز ده. ارجع للخطوة اللي قبلها واختار التحويل تاني.</Copy>}
+      </> : <Copy tone="muted">مهلة التحويل خلصت والترابيزة اتسابت. احجز من جديد.</Copy>}
+    </Card>}
+    {reservation.status === 'awaiting_review' && <Card>
+      <Copy tone="heading">بيتم مراجعة التحويل في الاستقبال</Copy>
+      <Copy tone="muted">الاستقبال بيراجع الإيصال ورقم العملية. الترابيزة محجوزة لك لحد ما يخلص المراجعة، ومفيش مهلة بتخلص في الوقت ده.</Copy>
+      {!!reservation.depositTransfer?.reference && <Copy>الرقم المرجعي: {reservation.depositTransfer.reference}</Copy>}
+    </Card>}
+    {reservation.status === 'rejected' && <Card>
+      <Copy tone="heading">التحويل اترفض</Copy>
+      <Copy tone="error">{reservation.depositTransfer?.rejectionReason ?? 'الاستقبال رفض التحويل.'}</Copy>
+      <Copy tone="muted">الترابيزة اتسابت وممكن تحجز من جديد.</Copy>
     </Card>}
     {result.error && <LoadState error={result.error} refresh={result.refresh} />}
     {action.error && <Copy tone="error">{action.error}</Copy>}
     {(reservation.status === 'confirmed' || reservation.status === 'seated') &&
       <Button label="المنيو والطلب المسبق" onPress={() => menu(reservation)} />}
-    {(reservation.status === 'confirmed' || (pending && seconds > 0)) &&
+    {cancellable &&
       (confirm ? <Card><Copy>متأكد إنك عايز تلغي الحجز؟</Copy><Row>
         <Button label="أيوه، الغِ الحجز" onPress={cancel} disabled={action.busy} />
         <Button label="رجوع" onPress={() => setConfirm(false)} disabled={action.busy} secondary />
