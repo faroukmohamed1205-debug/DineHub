@@ -10,9 +10,8 @@ from .payments import apply_event, queue_wallet
 from .reservations import changed_reservations, expire, reservation
 
 
-async def wallet_work(app, client, base):
-    db_pool = app.state.db
-    async with db_pool.acquire() as db, db.transaction():
+async def wallet_work(app, client, base, repo):
+    async with repo.scoped() as db, db.transaction():
         # Lease actions before I/O. A crash leaves them available again in 30 seconds.
         actions = await db.fetch(
             """
@@ -26,13 +25,13 @@ async def wallet_work(app, client, base):
             """
         )
     for action in actions:
-        await wallet_action(app, client, base, action)
+        await wallet_action(app, client, base, action, repo)
 
 
-async def wallet_action(app, client, base, action):
+async def wallet_action(app, client, base, action, repo):
     payment_id, kind, amount = action["payment_id"], action["action"], action["amount_piastres"]
-    db_pool = app.state.db
-    attempt = await db_pool.fetchrow("SELECT * FROM payments WHERE id=$1", payment_id)
+    async with repo.scoped() as db:
+        attempt = await db.fetchrow("SELECT * FROM payments WHERE id=$1", payment_id)
     result = {}
     try:
         if kind != "create" or attempt["status"] == "pending":
@@ -46,7 +45,7 @@ async def wallet_action(app, client, base, action):
                 result = response.json()
                 if not isinstance(result, dict):
                     raise ValueError("Wallet adapter must return an object")
-        async with db_pool.acquire() as db, db.transaction():
+        async with repo.scoped() as db, db.transaction():
             booking = await reservation(db, attempt["reservation_id"], lock=True)
             if "event" in result:
                 event = WalletEvent.model_validate(result["event"])
@@ -77,8 +76,26 @@ async def wallet_action(app, client, base, action):
         log.warning("Wallet action %s will be retried for %s", kind, payment_id)
 
 
+async def tenant_sweep(app, repo, redis, last_release):
+    """Expire holds and announce released orders for one tenant."""
+    async with repo.scoped() as db, db.transaction():
+        expired = await expire(db)
+        current = await db.fetchval("SELECT clock_timestamp()")
+        released = await db.fetch(
+            """
+            SELECT DISTINCT t.branch_id FROM orders o
+            JOIN reservations r ON r.tenant_id=o.tenant_id AND r.id=o.reservation_id
+            JOIN tables t ON t.tenant_id=r.tenant_id AND t.id=r.table_id
+            WHERE o.status='placed' AND o.release_at > $1 AND o.release_at <= $2
+            """, last_release or current, current,
+        )
+    await changed_reservations(redis, expired)
+    await publish(redis, [f"branch.{row['branch_id']}.kitchen" for row in released])
+    return current
+
+
 async def background(app):
-    redis, pool = app.state.redis, app.state.db
+    redis = app.state.redis
     base = os.getenv("WALLET_ADAPTER_URL", "").rstrip("/")
     token = os.getenv("WALLET_ADAPTER_TOKEN")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
@@ -86,21 +103,17 @@ async def background(app):
     async with httpx.AsyncClient(headers=headers, timeout=4) as client:
         while True:
             try:
-                async with pool.acquire() as db, db.transaction():
-                    expired = await expire(db)
-                    current = await db.fetchval("SELECT clock_timestamp()")
-                    released = await db.fetch(
-                        """
-                        SELECT DISTINCT t.branch_id FROM orders o JOIN reservations r ON r.id=o.reservation_id
-                        JOIN tables t ON t.id=r.table_id
-                        WHERE o.status='placed' AND o.release_at > $1 AND o.release_at <= $2
-                        """, last_release or current, current,
-                    )
-                last_release = current
-                await changed_reservations(redis, expired)
-                await publish(redis, [f"branch.{row['branch_id']}.kitchen" for row in released])
-                if base:
-                    await wallet_work(app, client, base)
+                # Every tenant is swept inside its own scoped repository, so the
+                # expiry writes, the wallet queue and the decrypted reads all run
+                # under that tenant's row level policy.
+                stamp = None
+                for tenant in await app.state.tenants.active():
+                    repo = app.state.repo_for(tenant)
+                    stamp = await tenant_sweep(app, repo, redis, last_release) or stamp
+                    if base:
+                        await wallet_work(app, client, base, repo)
+                if stamp is not None:
+                    last_release = stamp
             except Exception:
                 log.exception("Background job iteration failed")
             await asyncio.sleep(2)
