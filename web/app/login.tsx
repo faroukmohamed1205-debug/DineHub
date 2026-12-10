@@ -2,10 +2,12 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { all, api, describe, type Branch, type Restaurant, type Session } from "../lib/api";
+import { useTenantTheme } from "../lib/theme";
 
 const demo = process.env.NEXT_PUBLIC_DEV_AUTH === "1";
 
 export function Login({ onLogin, notice }: { onLogin: (session: Session, branch: Branch) => void; notice: string }) {
+  const { tenant, theme } = useTenantTheme();
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [restaurant, setRestaurant] = useState("");
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -67,13 +69,21 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
 
   return (
     <main className="mx-auto flex min-h-screen max-w-5xl items-center px-5 py-10">
-      <div className="grid w-full overflow-hidden rounded-3xl border border-line bg-white shadow-lg md:grid-cols-2">
-        <section className="flex flex-col justify-between gap-12 bg-ink p-9 text-white md:p-12">
-          <div className="text-lg font-bold">داين هب</div>
+      <div className="grid w-full overflow-hidden border border-line bg-panel shadow-lg md:grid-cols-2" style={{ borderRadius: "var(--dh-radius)" }}>
+        <section
+          className="flex flex-col justify-between gap-12 p-9 md:p-12"
+          style={{ backgroundColor: "var(--dh-primary)", color: "var(--dh-surface)" }}
+        >
+          <div className="flex items-center gap-3 text-lg font-bold">
+            {theme.logoUrl
+              ? <img src={theme.logoUrl} alt="" className="h-10 w-10 rounded-full object-cover" />
+              : null}
+            <span>{tenant.name}</span>
+          </div>
           <div>
-            <p className="mb-4 text-sm font-bold text-emerald-200">تشغيل المطعم</p>
+            <p className="mb-4 text-sm font-bold" style={{ color: "var(--dh-accent)" }}>تشغيل المطعم</p>
             <h1 className="text-4xl font-bold leading-tight">الاستقبال والمطبخ</h1>
-            <p className="mt-5 max-w-xs leading-loose text-emerald-100">تابع الحجوزات والطاولات وطلبات المطبخ لحظة بلحظة.</p>
+            <p className="mt-5 max-w-xs leading-loose opacity-85">تابع الحجوزات والطاولات وطلبات المطبخ لحظة بلحظة.</p>
           </div>
         </section>
         <form onSubmit={login} className="space-y-5 p-8 md:p-12">
