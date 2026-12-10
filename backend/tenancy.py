@@ -73,13 +73,7 @@ def host_of(scope):
 
 
 class TenantDirectory:
-    """A bounded snapshot of active tenants, shared by requests and the worker.
-
-    The snapshot reads the narrow active tenant directory view, so resolving a
-    host name before tenant scope never needs a direct read of the tenants
-    table. Only hits are cached: a tenant created while the process is running
-    is found on the next request instead of after the cache expires.
-    """
+    """A bounded snapshot of active tenants, shared by requests and the worker."""
 
     def __init__(self, pool):
         self._pool = pool
@@ -94,7 +88,7 @@ class TenantDirectory:
             if refresh or monotonic() >= self._expires_at:
                 expires_at = monotonic() + CACHE_SECONDS
                 async with asyncio.timeout(CACHE_SECONDS):
-                    rows = await self._pool.fetch("SELECT id, slug, name FROM public.active_tenant_directory")
+                    rows = await self._pool.fetch("SELECT id, slug, name FROM tenants WHERE status = 'active'")
                 if monotonic() >= expires_at:
                     raise TimeoutError("Tenant directory snapshot expired during refresh.")
                 self._hits = {row["slug"]: Tenant(row["id"], row["slug"], row["name"]) for row in rows}
