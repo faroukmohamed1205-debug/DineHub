@@ -101,6 +101,7 @@ class ContractRoute(APIRoute):
                 "reservation_orders": {"limit", "cursor"},
                 "kitchen": {"limit", "cursor"},
                 "reservation_payments": {"limit", "cursor"},
+                "transfers": {"limit", "cursor", "status"},
             }.get(self.endpoint.__name__, set())
             if seen - allowed_query:
                 invalid("Unexpected query parameter.")
