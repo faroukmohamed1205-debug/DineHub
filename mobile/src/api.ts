@@ -8,14 +8,36 @@ export type Slot = { startAt: string; endAt: string };
 export type Restaurant = { id: string; name: string };
 export type Branch = { id: string; restaurantId: string; name: string; address: string; timeZone: string; depositPiastres: number };
 export type Table = { id: string; branchId: string; label: string; capacity: number; mood: Mood };
+// The house sitting length. The customer picks a start time; the server fills the
+// end, and the app only needs this to ask availability for the same window.
+export const DEFAULT_SITTING_MINUTES = 90;
+export type ReservationStatus =
+  | 'held' | 'awaiting_transfer' | 'awaiting_review' | 'confirmed'
+  | 'seated' | 'completed' | 'cancelled' | 'expired' | 'rejected';
+export type DepositMethodType = 'instapay' | 'vodafone_cash' | 'etisalat_cash' | 'orange_cash';
+export type DepositMethod = {
+  method: DepositMethodType; accountLabel: string; accountNumber: string | null;
+  instapayAddress: string | null; qrImageUrl: string;
+};
+export type DepositTransfer = {
+  id: string; status: 'awaiting_review' | 'confirmed' | 'rejected' | 'expired';
+  method: DepositMethodType; reference: string; rejectionReason: string | null;
+  receiptImageUrl: string | null;
+};
 export type Reservation = {
   id: string; branchId: string; tableId: string; customerPhone: string; partySize: number;
-  slot: Slot; status: 'pending' | 'confirmed' | 'seated' | 'completed' | 'cancelled' | 'expired';
-  depositPiastres: number; expiresAt: string; createdAt: string;
+  slot: Slot; status: ReservationStatus; durationMinutes: number;
+  depositPiastres: number; expiresAt: string; transferExpiresAt: string | null; createdAt: string;
+  depositTransfer?: DepositTransfer | null;
 };
 export type Payment = {
   id: string; purpose: 'deposit' | 'balance'; amountPiastres: number; checkoutUrl: string | null;
   status: 'pending' | 'paid' | 'failed' | 'voided' | 'refunded';
+};
+// What choosing a transfer deposit answers with: the attempt itself plus the
+// tenant's own accounts and the deadline the server stamped for the claim.
+export type DepositAttempt = Payment & {
+  method: 'cash' | 'wallet' | 'transfer'; depositMethods: DepositMethod[]; transferExpiresAt: string;
 };
 export type MenuItem = { id: string; name: string; description: string; pricePiastres: number; available: boolean };
 export type Order = {
@@ -37,6 +59,7 @@ const errors: Record<string, string> = {
   INVALID_STATE: 'حالة الحجز الحالية مش بتسمح بالخطوة دي.',
   MENU_ITEM_UNAVAILABLE: 'صنف من اختيارك مبقاش متاح. حدّث المنيو.',
   PAYMENT_EXISTS: 'في دفعة موجودة للحجز ده. حدّث حالة الدفع.',
+  TRANSFER_EXISTS: 'في إيصال تحويل مسجّل للحجز ده بالفعل.',
 };
 export class ApiError extends Error {
   constructor(public code: string, message = errors[code] ?? 'حصلت مشكلة. جرّب تاني.') {
@@ -96,9 +119,16 @@ export function availability(branch: Branch, slot: Slot, partySize: number, mood
   return '/v1/branches/' + branch.id + '/availability?' + query;
 }
 
-export const deadline = (reservation: Reservation) => Math.min(
-  Date.parse(reservation.expiresAt), Date.parse(reservation.createdAt) + 10 * 60_000,
-);
+// The clock the guest is racing: the 15 minute search hold, the longer transfer
+// window once a transfer deposit is chosen, and no deadline at all while
+// reception reviews the claim.
+export const deadline = (reservation: Reservation) => {
+  if (reservation.status === 'awaiting_transfer' && reservation.transferExpiresAt) {
+    return Date.parse(reservation.transferExpiresAt);
+  }
+  if (reservation.status === 'awaiting_review') return Number.POSITIVE_INFINITY;
+  return Math.min(Date.parse(reservation.expiresAt), Date.parse(reservation.createdAt) + 10 * 60_000);
+};
 export const money = (piastres: number) => {
   const digits = String(piastres).padStart(3, '0');
   // Preserve the API integer exactly, including values near MAX_SAFE_INTEGER.
