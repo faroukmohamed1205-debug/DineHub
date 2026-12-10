@@ -7,7 +7,7 @@ VALUES ('10000000-0000-4000-8000-000000000001', 'nile-table', 'Nile Table', 'act
        ('10000000-0000-4000-8000-000000000002', 'cedar-grill', 'Cedar Grill', 'active')
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO tenant_theme (tenant_id, logo_url, primary, secondary, accent, bg, surface, text, font_ar, font_en, radius)
+INSERT INTO tenant_theme (tenant_id, logo_url, "primary", secondary, accent, bg, surface, text, font_ar, font_en, radius)
 VALUES ('10000000-0000-4000-8000-000000000001', '/nile-table.svg', '#245344', '#0b6754', '#c9a227',
         '#f8f3ea', '#fffcf6', '#212a24', 'Noto Sans Arabic', 'Noto Sans', 18),
        ('10000000-0000-4000-8000-000000000002', '/cedar-grill.svg', '#7a2f2a', '#4c1f1c', '#e0a458',
