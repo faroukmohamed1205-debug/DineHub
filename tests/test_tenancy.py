@@ -16,8 +16,10 @@ pytestmark = pytest.mark.asyncio
 
 NILE = "10000000-0000-4000-8000-000000000001"
 CEDAR = "10000000-0000-4000-8000-000000000002"
+JEWEL = "10000000-0000-4000-8000-000000000003"
 NILE_BRANCH = "20000000-0000-4000-8000-000000000001"
 CEDAR_BRANCH = "21000000-0000-4000-8000-000000000002"
+JEWEL_BRANCH = "22000000-0000-4000-8000-000000000003"
 NILE_TABLE = "30000000-0000-4000-8000-000000000002"
 CEDAR_TABLE = "31000000-0000-4000-8000-000000000001"
 
@@ -47,6 +49,8 @@ async def client():
 
     assert os.getenv("PGDATABASE") or os.getenv("DATABASE_URL"), "Set an isolated seeded test database."
     async with app.router.lifespan_context(app):
+        # The bare host name is left free for the resolution tests below, so the
+        # calls that need a particular tenant name it with /r/<slug>.
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
             yield http
 
@@ -190,34 +194,44 @@ async def test_forged_tenant_id_in_body_sees_no_foreign_data(client, monkeypatch
     assert denials >= 2
 
 
-async def test_two_storefronts_render_with_their_own_theme_and_menu(client):
-    """Deliverable 9(c): the two guest menus differ in theme and in items."""
+async def test_three_storefronts_render_with_their_own_theme_and_menu(client):
+    """Deliverable 9(c): every seeded storefront has its own theme and its own menu."""
     nile = await client.get("/r/nile-table/v1/theme")
     cedar = await client.get("/r/cedar-grill/v1/theme")
-    assert (nile.status_code, cedar.status_code) == (200, 200)
-    assert (nile.json()["slug"], cedar.json()["slug"]) == ("nile-table", "cedar-grill")
-    assert (nile.json()["name"], cedar.json()["name"]) == ("Nile Table", "Cedar Grill")
-    assert nile.json()["default"] is False and cedar.json()["default"] is False
+    jewel = await client.get("/r/golden-jewel/v1/theme")
+    assert (nile.status_code, cedar.status_code, jewel.status_code) == (200, 200, 200)
+    assert (nile.json()["slug"], cedar.json()["slug"], jewel.json()["slug"]) == (
+        "nile-table", "cedar-grill", "golden-jewel")
+    assert (nile.json()["name"], cedar.json()["name"], jewel.json()["name"]) == (
+        "Nile Table", "Cedar Grill", "Golden Jewel")
+    assert nile.json()["default"] is False
+    assert cedar.json()["default"] is False and jewel.json()["default"] is False
     for key in ("primary", "secondary", "accent", "bg", "surface", "text"):
         assert nile.json()["theme"][key] != cedar.json()["theme"][key], key
+        # Golden Jewel's identity is its own: no colour is borrowed from Cedar Grill.
+        assert jewel.json()["theme"][key] != cedar.json()["theme"][key], key
 
     nile_menu = await client.get(f"/r/nile-table/v1/branches/{NILE_BRANCH}/menu", params={"limit": 100})
     cedar_menu = await client.get(f"/r/cedar-grill/v1/branches/{CEDAR_BRANCH}/menu", params={"limit": 100})
-    assert (nile_menu.status_code, cedar_menu.status_code) == (200, 200)
+    jewel_menu = await client.get(f"/r/golden-jewel/v1/branches/{JEWEL_BRANCH}/menu", params={"limit": 100})
+    assert (nile_menu.status_code, cedar_menu.status_code, jewel_menu.status_code) == (200, 200, 200)
     nile_items = {row["id"]: row for row in nile_menu.json()["items"]}
     cedar_items = {row["id"]: row for row in cedar_menu.json()["items"]}
-    assert nile_items and cedar_items
+    jewel_items = {row["id"]: row for row in jewel_menu.json()["items"]}
+    assert nile_items and cedar_items and jewel_items
     assert not set(nile_items) & set(cedar_items)
+    assert not set(jewel_items) & set(nile_items)
+    assert not set(jewel_items) & set(cedar_items)
     assert {row["name"] for row in nile_items.values()}.isdisjoint(
         {row["name"] for row in cedar_items.values()})
 
     # Each storefront card carries both languages, a story and the moods the dish
-    # suits. The card contract is about the two seeded menus; other suites create
+    # suits. The card contract is about the three seeded menus; other suites create
     # bare menu rows in the same branch for their order tests, so the seeded ids
-    # (4000… for Nile Table, 4100… for Cedar Grill) are the ones checked here.
-    cards = [row for row in [*nile_items.values(), *cedar_items.values()]
-             if str(row["id"]).startswith(("40000000-", "41000000-"))]
-    assert len(cards) == 25
+    # (4000… Nile Table, 4100… Cedar Grill, 4200… Golden Jewel) are the ones checked.
+    cards = [row for row in [*nile_items.values(), *cedar_items.values(), *jewel_items.values()]
+             if str(row["id"]).startswith(("40000000-", "41000000-", "42000000-"))]
+    assert len(cards) == 44
     for row in cards:
         assert row["taglineAr"] and row["taglineEn"], row["name"]
         assert row["storyAr"] and row["storyEn"], row["name"]
@@ -225,7 +239,7 @@ async def test_two_storefronts_render_with_their_own_theme_and_menu(client):
 
     # The same palette is served for the staff dashboard.
     staff = await staff_token(NILE, NILE_BRANCH, "manager")
-    dashboard = await client.get("/v1/theme", headers=auth(staff))
+    dashboard = await client.get("/r/nile-table/v1/theme", headers=auth(staff))
     assert dashboard.status_code == 200
     assert dashboard.json()["theme"]["primary"] == nile.json()["theme"]["primary"]
 
@@ -312,7 +326,7 @@ async def test_access_tokens_are_short_lived_and_refresh_tokens_rotate(client):
     assert decode_access(rotated.json()["accessToken"])["tenant"] == NILE
     replay = await client.post("/r/nile-table/v1/auth/refresh", json={"refreshToken": body["refreshToken"]})
     assert replay.status_code == 401
-    assert (await client.get("/v1/auth/me", headers=auth(rotated.json()["accessToken"]))).status_code == 200
+    assert (await client.get("/r/nile-table/v1/auth/me", headers=auth(rotated.json()["accessToken"]))).status_code == 200
 
 
 async def test_customer_phone_is_encrypted_at_rest(client, monkeypatch):
@@ -335,8 +349,8 @@ async def test_customer_phone_is_encrypted_at_rest(client, monkeypatch):
 async def test_platform_admin_is_the_only_cross_tenant_audit_reader(client, monkeypatch):
     """Deliverable 8: denials are logged and only platform_admin reads across tenants."""
     reception, _ = await staff_token(NILE, NILE_BRANCH, "reception")
-    assert (await client.get("/v1/platform/audit", headers=auth(reception))).status_code == 403
-    assert (await client.get("/v1/platform/audit")).status_code == 401
+    assert (await client.get("/r/nile-table/v1/platform/audit", headers=auth(reception))).status_code == 403
+    assert (await client.get("/r/nile-table/v1/platform/audit")).status_code == 401
 
     token, _ = await guest_token(client, monkeypatch)
     slot = datetime.now(UTC) + timedelta(days=25, microseconds=secrets.randbelow(500000))
@@ -354,10 +368,10 @@ async def test_platform_admin_is_the_only_cross_tenant_audit_reader(client, monk
         f"platform:{uuid4()}", email, hash_password(password),
     )
     login = await client.post(
-        "/v1/auth/login", json={"email": email, "password": password, "scope": "platform"})
+        "/r/nile-table/v1/auth/login", json={"email": email, "password": password, "scope": "platform"})
     assert login.status_code == 201, login.text
     assert login.json()["principal"]["type"] == "platform_admin"
-    view = await client.get("/v1/platform/audit", headers=auth(login.json()["accessToken"]))
+    view = await client.get("/r/nile-table/v1/platform/audit", headers=auth(login.json()["accessToken"]))
     assert view.status_code == 200, view.text
     denials = [row for row in view.json()["items"] if row["result"] == "deny"]
     assert denials and any((row["object"] or {}).get("crossTenant") for row in denials)
