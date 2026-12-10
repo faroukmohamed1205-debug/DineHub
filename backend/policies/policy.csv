@@ -99,7 +99,7 @@ p, reception, /v1/orders/:id, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/orders/:id, update, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/orders/:id/items/:id, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/payments/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres && (r.act != "refund" || r.sub.shiftOpen)
-p, reception, /v1/payments/*/refund, refund, r.obj.tenantId == r.sub.tenantId && r.shiftOpen
+p, reception, /v1/payments/*/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
 p, reception, /v1/shifts/*, *, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId
 p, reception, /v1/transfers, read, r.obj.tenantId == r.sub.tenantId
