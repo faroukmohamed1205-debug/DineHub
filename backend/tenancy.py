@@ -18,6 +18,10 @@ ROUTE_PREFIX = "/r/"
 RESERVED_LABELS = frozenset({"www", "app", "api", "admin", "static", "cdn", "localhost", "test", "127", "0"})
 # Probes that must answer even when no tenant can be resolved.
 PLATFORM_PATHS = frozenset({"/health"})
+# Paths served to anyone, because the clients fetch them with a plain image
+# request that carries no bearer token. Brand assets only: everything else still
+# passes through the policy.
+PUBLIC_PREFIXES = ("/assets/",)
 CACHE_SECONDS = 5.0
 
 
@@ -99,13 +103,14 @@ class TenantDirectory:
     async def default(self):
         """The tenant used when the request names none.
 
-        ``DEFAULT_TENANT_SLUG`` wins; otherwise the only active tenant is used, so
-        a single-tenant deployment keeps working on a bare host name.
+        ``DEFAULT_TENANT_SLUG`` wins - Golden Jewel unless a deployment says
+        otherwise - and otherwise the only active tenant is used, so a
+        single-tenant deployment keeps working on a bare host name.
         """
         if monotonic() - self._loaded > CACHE_SECONDS:
             self._hits = await self._refresh()
             self._loaded = monotonic()
-        slug = os.getenv("DEFAULT_TENANT_SLUG", "nile-table")
+        slug = os.getenv("DEFAULT_TENANT_SLUG", "golden-jewel")
         tenant = self._hits.get(slug)
         if tenant is not None:
             return tenant

@@ -7,6 +7,10 @@ releases it immediately and tells the guest why, a claim under review never
 expires and can still be confirmed, and each tenant is served its own accounts
 and QR images. They also pin the negative: no customer request reaches
 `confirmed`.
+
+Every call about Nile Table names it with /r/nile-table: which tenant a bare host
+opens on is a deployment setting (Golden Jewel by default), not something these
+tests should inherit.
 """
 import asyncio
 import base64
@@ -80,13 +84,13 @@ def booking_body(minutes):
 async def book_and_choose_transfer(client, customer, minutes):
     """Book a table and choose the transfer deposit; return body, booking, payment."""
     body = booking_body(minutes)
-    booked = await client.post("/v1/reservations", json=body, headers=headers(customer, uuid4()))
+    booked = await client.post("/r/nile-table/v1/reservations", json=body, headers=headers(customer, uuid4()))
     assert booked.status_code == 201, booked.text
     booking = booked.json()
     assert booking["status"] == "held"
     assert booking["durationMinutes"] == SITTING_MINUTES
     deposit = await client.post(
-        f"/v1/reservations/{booking['id']}/payments",
+        f"/r/nile-table/v1/reservations/{booking['id']}/payments",
         json={"purpose": "deposit", "method": "transfer"},
         headers=headers(customer, uuid4()),
     )
@@ -97,7 +101,7 @@ async def book_and_choose_transfer(client, customer, minutes):
 async def claim(client, customer, reservation_id, payment_id, reference):
     """The guest's claim: the reference their bank gave them plus a receipt image."""
     return await client.post(
-        f"/v1/reservations/{reservation_id}/transfer",
+        f"/r/nile-table/v1/reservations/{reservation_id}/transfer",
         json={
             "paymentId": payment_id,
             "depositMethod": "instapay",
@@ -129,7 +133,7 @@ async def backdate(reservation_id, statement):
 async def test_transfer_window_expiry_releases_the_table(client):
     customer, rival = await session(), await session()
     body, booking, attempt = await book_and_choose_transfer(client, customer, 12)
-    path = f"/v1/reservations/{booking['id']}"
+    path = f"/r/nile-table/v1/reservations/{booking['id']}"
 
     # The attempt stays pending: nothing has been captured, and the guest is handed
     # the tenant's accounts, the QR image and the deadline the trigger stamped.
@@ -153,10 +157,10 @@ async def test_transfer_window_expiry_releases_the_table(client):
     expired = await client.get(path, headers=headers(customer))
     assert expired.json()["status"] == "expired"
     # The pending transfer was retired with the reservation, so it can never be captured later.
-    assert (await client.get(f"/v1/payments/{attempt['id']}", headers=headers(customer))).json()["status"] == "voided"
+    assert (await client.get(f"/r/nile-table/v1/payments/{attempt['id']}", headers=headers(customer))).json()["status"] == "voided"
 
     # The table is free again: another guest books the very same slot.
-    again = await client.post("/v1/reservations", json=body, headers=headers(rival, uuid4()))
+    again = await client.post("/r/nile-table/v1/reservations", json=body, headers=headers(rival, uuid4()))
     assert again.status_code == 201, again.text
     assert again.json()["id"] != booking["id"]
 
@@ -164,7 +168,7 @@ async def test_transfer_window_expiry_releases_the_table(client):
 async def test_reject_releases_the_table_and_tells_the_customer(client):
     customer, reception, rival = await session(), await session(staff="reception"), await session()
     body, booking, attempt = await book_and_choose_transfer(client, customer, 150)
-    path = f"/v1/reservations/{booking['id']}"
+    path = f"/r/nile-table/v1/reservations/{booking['id']}"
     reference = "TRX" + uuid4().hex[:12].upper()
 
     submitted = await claim(client, customer, booking["id"], attempt["id"], reference)
@@ -176,7 +180,8 @@ async def test_reject_releases_the_table_and_tells_the_customer(client):
     assert (await client.get(path, headers=headers(customer))).json()["status"] == "awaiting_review"
 
     # Reception's queue carries everything the review screen renders.
-    queue = await client.get("/v1/transfers", params={"status": "awaiting_review"}, headers=headers(reception))
+    queue = await client.get(
+        "/r/nile-table/v1/transfers", params={"status": "awaiting_review"}, headers=headers(reception))
     assert queue.status_code == 200, queue.text
     item = next(row for row in queue.json()["items"] if row["id"] == transfer["id"])
     assert item["reservationId"] == booking["id"]
@@ -188,7 +193,7 @@ async def test_reject_releases_the_table_and_tells_the_customer(client):
 
     reason = "المبلغ المحوَّل لا يطابق العربون"
     rejected = await client.post(
-        f"/v1/transfers/{transfer['id']}/reject", json={"reason": reason}, headers=headers(reception),
+        f"/r/nile-table/v1/transfers/{transfer['id']}/reject", json={"reason": reason}, headers=headers(reception),
     )
     assert rejected.status_code == 200, rejected.text
     decision = rejected.json()
@@ -200,19 +205,19 @@ async def test_reject_releases_the_table_and_tells_the_customer(client):
     assert told.json()["status"] == "rejected"
     assert told.json()["depositTransfer"]["rejectionReason"] == reason
 
-    receipt = await client.get(f"/v1/transfers/{transfer['id']}/receipt", headers=headers(reception))
+    receipt = await client.get(f"/r/nile-table/v1/transfers/{transfer['id']}/receipt", headers=headers(reception))
     assert receipt.status_code == 200
     assert receipt.headers["content-type"].startswith("image/png")
     assert receipt.content == RECEIPT_BYTES
 
-    again = await client.post("/v1/reservations", json=body, headers=headers(rival, uuid4()))
+    again = await client.post("/r/nile-table/v1/reservations", json=body, headers=headers(rival, uuid4()))
     assert again.status_code == 201, again.text
 
 
 async def test_confirm_works_while_under_review_and_only_from_reception(client):
     customer, reception = await session(), await session(staff="reception")
     _, booking, attempt = await book_and_choose_transfer(client, customer, 270)
-    path = f"/v1/reservations/{booking['id']}"
+    path = f"/r/nile-table/v1/reservations/{booking['id']}"
     submitted = await claim(client, customer, booking["id"], attempt["id"], "TRX" + uuid4().hex[:12].upper())
     assert submitted.status_code == 201, submitted.text
     transfer = submitted.json()
@@ -226,20 +231,22 @@ async def test_confirm_works_while_under_review_and_only_from_reception(client):
     assert still.json()["status"] == "awaiting_review"
 
     # The guest cannot decide their own transfer.
-    refused = await client.post(f"/v1/transfers/{transfer['id']}/confirm", headers=headers(customer))
+    refused = await client.post(
+        f"/r/nile-table/v1/transfers/{transfer['id']}/confirm", headers=headers(customer))
     assert refused.status_code == 403, refused.text
     assert refused.json()["error"]["code"] == "FORBIDDEN"
 
-    confirmed = await client.post(f"/v1/transfers/{transfer['id']}/confirm", headers=headers(reception))
+    confirmed = await client.post(
+        f"/r/nile-table/v1/transfers/{transfer['id']}/confirm", headers=headers(reception))
     assert confirmed.status_code == 200, confirmed.text
     decision = confirmed.json()
     assert (decision["transfer"]["status"], decision["reservation"]["status"]) == ("confirmed", "confirmed")
-    assert (await client.get(f"/v1/payments/{attempt['id']}", headers=headers(customer))).json()["status"] == "paid"
+    assert (await client.get(f"/r/nile-table/v1/payments/{attempt['id']}", headers=headers(customer))).json()["status"] == "paid"
 
     # The table is still this booking's for the slot.
     slot = decision["reservation"]["slot"]
     room = await client.get(
-        f"/v1/branches/{BRANCH}/availability",
+        f"/r/nile-table/v1/branches/{BRANCH}/availability",
         params={"startAt": slot["startAt"], "endAt": slot["endAt"], "partySize": 2},
     )
     assert room.status_code == 200, room.text
@@ -249,29 +256,40 @@ async def test_confirm_works_while_under_review_and_only_from_reception(client):
 async def test_deposit_methods_and_qr_are_served_per_tenant(client):
     nile = await client.get("/r/nile-table/v1/deposit-methods")
     cedar = await client.get("/r/cedar-grill/v1/deposit-methods")
-    assert nile.status_code == 200 and cedar.status_code == 200, (nile.text, cedar.text)
+    jewel = await client.get("/r/golden-jewel/v1/deposit-methods")
+    assert (nile.status_code, cedar.status_code, jewel.status_code) == (200, 200, 200), (
+        nile.text, cedar.text, jewel.text)
     nile_items, cedar_items = nile.json()["items"], cedar.json()["items"]
-    assert nile_items and cedar_items
-    for item in nile_items + cedar_items:
+    jewel_items = jewel.json()["items"]
+    assert nile_items and cedar_items and jewel_items
+    for item in nile_items + cedar_items + jewel_items:
         assert item["accountLabel"] and item["qrImageUrl"]
         assert item["accountNumber"] or item["instapayAddress"]
 
     assert {item["method"] for item in nile_items} == {"instapay", "vodafone_cash"}
     assert {item["method"] for item in cedar_items} == {"instapay", "orange_cash"}
+    # The house the demo opens on takes the two Egyptian methods a guest can use.
+    assert {item["method"] for item in jewel_items} == {"instapay", "vodafone_cash"}
     nile_numbers = {item["accountNumber"] for item in nile_items if item["accountNumber"]}
     cedar_numbers = {item["accountNumber"] for item in cedar_items if item["accountNumber"]}
+    jewel_numbers = {item["accountNumber"] for item in jewel_items if item["accountNumber"]}
     assert nile_numbers == {"01001234567"}
     assert cedar_numbers == {"01009876543"}
-    assert nile_numbers.isdisjoint(cedar_numbers)
+    assert jewel_numbers == {"01005551234"}
+    assert nile_numbers.isdisjoint(cedar_numbers | jewel_numbers)
+    assert cedar_numbers.isdisjoint(jewel_numbers)
     assert {item["qrImageUrl"] for item in nile_items}.isdisjoint({item["qrImageUrl"] for item in cedar_items})
+    assert {item["qrImageUrl"] for item in jewel_items}.isdisjoint(
+        {item["qrImageUrl"] for item in nile_items + cedar_items})
     assert {item["method"]: item for item in nile_items}["instapay"]["instapayAddress"] == "nile-table@instapay"
     assert {item["method"]: item for item in cedar_items}["instapay"]["instapayAddress"] == "cedar-grill@instapay"
+    assert {item["method"]: item for item in jewel_items}["instapay"]["instapayAddress"] == "golden-jewel@instapay"
 
 
 async def test_a_transfer_is_never_confirmed_from_the_customer_side(client):
     customer = await session()
     _, booking, attempt = await book_and_choose_transfer(client, customer, 390)
-    path = f"/v1/reservations/{booking['id']}"
+    path = f"/r/nile-table/v1/reservations/{booking['id']}"
     submitted = await claim(client, customer, booking["id"], attempt["id"], "TRX" + uuid4().hex[:12].upper())
     assert submitted.status_code == 201, submitted.text
 
@@ -292,6 +310,6 @@ async def test_a_transfer_is_never_confirmed_from_the_customer_side(client):
     assert second.json()["error"]["code"] == "PAYMENT_EXISTS"
 
     # And the review queue itself is not theirs to read.
-    queue = await client.get("/v1/transfers", headers=headers(customer))
+    queue = await client.get("/r/nile-table/v1/transfers", headers=headers(customer))
     assert queue.status_code == 403, queue.text
     assert queue.json()["error"]["code"] == "FORBIDDEN"

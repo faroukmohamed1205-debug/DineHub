@@ -26,7 +26,10 @@ SITTING_MINUTES = 90
 async def client():
     assert os.getenv("PGDATABASE") or os.getenv("DATABASE_URL"), "Set an isolated seeded test database."
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        # This suite exercises Nile Table's seeded branch, tables and menu, so it
+        # names that tenant in the base url instead of relying on which tenant a
+        # bare host opens on (Golden Jewel, and configurable per deployment).
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/r/nile-table") as http:
             yield http
 
 

@@ -2,6 +2,8 @@ services:
   api:
     environment:
       DEV_AUTH: "1"
+      # The demo opens on the real tenant rather than a placeholder.
+      DEFAULT_TENANT_SLUG: "golden-jewel"
       IDENTITY_ISSUER: ""
       IDENTITY_AUDIENCE: ""
       IDENTITY_JWKS_URL: ""

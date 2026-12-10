@@ -52,7 +52,7 @@ Fields below use `?null` for a field present with a nullable value.
 | Table | `id, branchId, label, capacity, mood` |
 | MenuItem | `id, branchId, name, description, pricePiastres, available` |
 | Slot | `startAt, endAt` |
-| Theme | `logoUrl?null, primary, secondary, accent, bg, surface, text, fontAr, fontEn, radius` |
+| Theme | `logoUrl?null, primary, secondary, accent, bg, surface, text, bgDark, surfaceDark, textDark, fontAr, fontEn, radius` |
 | TenantTheme | `slug, name, theme: Theme, default` |
 | DepositMethod | `method, accountLabel, accountNumber, instapayAddress, qrImageUrl` |
 | DepositTransfer | `id, reservationId, paymentId, method, accountLabel, accountNumber, instapayAddress, amountPiastres, transferReference, receiptImageUrl?null, status, submittedAt, reviewedAt?null, rejectionReason?null, partySize, slot: Slot, tableId, branchId, customerPhone?null, customerName?null` |
@@ -89,6 +89,8 @@ Names, labels, addresses, descriptions, phone numbers, time zones, statuses, col
 | GET `/v1/branches/{branchId}/availability` | Public | Required `startAt,endAt,partySize`; optional `mood`; pagination | 200 list of Table | - |
 
 A scope of `platform` reads the `platform_admins` table instead of `staff` and yields the `platform_admin` role. The password flow is tenant-scoped: a staff account belongs to one tenant and one branch. The external provider verifies customer phone ownership and issues the identity proof. Omit `branchId` for a customer session and supply it for a staff session; validate proof issuer, audience, expiry and identity kind, and require enabled membership for that branch. Availability still takes both ends because it is a search window: the booking form no longer asks the guest for a duration, so the client asks what is free from a start time for the same default the server uses. Availability requires a future start, end after start and party size from 1 to 32767. Results are advisory.
+
+`GET /v1/theme` reports the tenant the request resolved to, and `default` is true only when that tenant has no theme row of its own, in which case the built-in palette is served instead. A bare host name resolves to the deployment's default restaurant, `golden-jewel` unless `DEFAULT_TENANT_SLUG` says otherwise. Colours are `#rrggbb` strings. `bgDark`, `surfaceDark` and `textDark` are the dark-mode trio and are never null, so a client can switch modes without substituting values of its own. `logoUrl` is an absolute URL built from the request's own base URL when the restaurant stores a root-relative path, and returned unchanged when it is already absolute, so one stored value loads from every client origin. Brand files are served under `/assets/` and need no bearer token, because an image request carries none.
 
 ## Reservations and orders
 

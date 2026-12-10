@@ -13,7 +13,7 @@ import casbin
 
 from . import audit
 from .core import Problem, error_response, log
-from .middleware import PLATFORM_PATHS, Replay, read_body
+from .middleware import PLATFORM_PATHS, PUBLIC_PREFIXES, Replay, read_body
 from .tenancy import UnknownTenant  # noqa: F401 - re-exported for callers
 
 POLICY_DIR = Path(__file__).with_name("policies")
@@ -107,7 +107,9 @@ class AuthorizationMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         path = scope.get("path", "/")
-        if path in PLATFORM_PATHS:
+        # Health probes and the brand assets the clients load with a plain image
+        # request are served without a credential; every other path is checked.
+        if path in PLATFORM_PATHS or path.startswith(PUBLIC_PREFIXES):
             return await self.app(scope, receive, send)
         state = scope.setdefault("state", {})
         tenant = state.get("tenant")
