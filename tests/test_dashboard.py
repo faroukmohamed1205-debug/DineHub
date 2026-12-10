@@ -6,6 +6,10 @@ chosen day's reservations with their deposit claims, the review queue, the live
 orders and what every table is doing at this instant - and, just as importantly,
 what it must refuse: every role but owner and manager, and every branch but the
 caller's own.
+
+Every call that is about Nile Table names it with /r/nile-table: the suites use
+one host name, and which tenant a bare host opens on is a deployment setting
+(Golden Jewel by default) rather than something these tests should depend on.
 """
 import base64
 import os
@@ -90,14 +94,14 @@ async def test_the_manager_sees_the_whole_branch_in_one_read(client):
     # three states the manager has to follow without opening three screens.
     start = datetime.now(UTC) + timedelta(minutes=10, microseconds=secrets.randbelow(400000))
     booked = await client.post(
-        "/v1/reservations",
+        "/r/nile-table/v1/reservations",
         json={"tableId": TABLE, "partySize": 2, "slot": {"startAt": start.isoformat()}},
         headers=headers(customer, uuid4()),
     )
     assert booked.status_code == 201, booked.text
     booking = booked.json()
     assert booking["status"] == "held"
-    path = f"/v1/reservations/{booking['id']}"
+    path = f"/r/nile-table/v1/reservations/{booking['id']}"
 
     attempt = await client.post(
         path + "/payments", json={"purpose": "deposit", "method": "transfer"},
@@ -123,7 +127,7 @@ async def test_the_manager_sees_the_whole_branch_in_one_read(client):
 
     day = await day_of(booking["id"])
 
-    snapshot = await client.get(f"/v1/dashboard/{day}", headers=headers(manager))
+    snapshot = await client.get(f"/r/nile-table/v1/dashboard/{day}", headers=headers(manager))
     assert snapshot.status_code == 200, snapshot.text
     view = snapshot.json()
     assert view["date"] == day
@@ -155,7 +159,7 @@ async def test_the_manager_sees_the_whole_branch_in_one_read(client):
     assert (t03["state"], t03["reservationId"]) == ("free", None)
 
     # The manager rules on the claim, and the guest orders. Both land in the same read.
-    decided = await client.post(f"/v1/transfers/{claim['id']}/confirm", headers=headers(manager))
+    decided = await client.post(f"/r/nile-table/v1/transfers/{claim['id']}/confirm", headers=headers(manager))
     assert decided.status_code == 200, decided.text
     assert decided.json()["reservation"]["status"] == "confirmed"
 
@@ -167,7 +171,7 @@ async def test_the_manager_sees_the_whole_branch_in_one_read(client):
     assert ordered.status_code == 201, ordered.text
     order = ordered.json()
 
-    after = await client.get(f"/v1/dashboard/{day}", headers=headers(manager))
+    after = await client.get(f"/r/nile-table/v1/dashboard/{day}", headers=headers(manager))
     assert after.status_code == 200, after.text
     settled_view = after.json()
     settled = next(row for row in settled_view["reservations"] if row["id"] == booking["id"])
@@ -187,12 +191,12 @@ async def test_the_manager_sees_the_whole_branch_in_one_read(client):
         "INSERT INTO tables(branch_id,label,capacity,mood) VALUES($1,$2,4,'study') RETURNING id",
         UUID(BRANCH), f"Dash {uuid4()}",
     ))
-    before = await client.get(f"/v1/dashboard/{day}", headers=headers(manager))
+    before = await client.get(f"/r/nile-table/v1/dashboard/{day}", headers=headers(manager))
     assert next(row for row in before.json()["occupancy"] if row["id"] == seat)["state"] == "free"
 
     reception = await session(staff="reception")
     walked = await client.post(
-        "/v1/reservations/walk-in",
+        "/r/nile-table/v1/reservations/walk-in",
         json={"tableId": seat, "partySize": 2, "durationMinutes": 30},
         headers=headers(reception, uuid4()),
     )
@@ -201,19 +205,19 @@ async def test_the_manager_sees_the_whole_branch_in_one_read(client):
     assert seated["status"] == "seated"
 
     busy = next(
-        row for row in (await client.get(f"/v1/dashboard/{day}", headers=headers(manager))).json()["occupancy"]
+        row for row in (await client.get(f"/r/nile-table/v1/dashboard/{day}", headers=headers(manager))).json()["occupancy"]
         if row["id"] == seat
     )
     assert (busy["state"], busy["reservationId"], busy["partySize"]) == ("occupied", seated["id"], 2)
 
     # The unqualified route is today in the branch's own time zone, and a day the
     # branch has not reached yet is empty rather than an error.
-    today = await client.get("/v1/dashboard", headers=headers(manager))
+    today = await client.get("/r/nile-table/v1/dashboard", headers=headers(manager))
     assert today.status_code == 200, today.text
     local_today = await app.state.db.fetchval(
         "SELECT (clock_timestamp() AT TIME ZONE 'Africa/Cairo')::date")
     assert today.json()["date"] == local_today.isoformat()
-    future = await client.get("/v1/dashboard/2099-01-01", headers=headers(manager))
+    future = await client.get("/r/nile-table/v1/dashboard/2099-01-01", headers=headers(manager))
     assert future.status_code == 200 and future.json()["reservations"] == []
 
 
@@ -225,10 +229,10 @@ async def test_the_dashboard_is_only_for_the_restaurants_own_managers(client):
 
     # The two roles that follow one station, and the guest, have no dashboard.
     for token in (reception, kitchen, guest):
-        refused = await client.get("/v1/dashboard", headers=headers(token))
+        refused = await client.get("/r/nile-table/v1/dashboard", headers=headers(token))
         assert refused.status_code == 403, refused.text
         assert refused.json()["error"]["code"] == "FORBIDDEN"
-    anonymous = await client.get("/v1/dashboard")
+    anonymous = await client.get("/r/nile-table/v1/dashboard")
     assert anonymous.status_code == 401
     assert anonymous.json()["error"]["code"] == "UNAUTHENTICATED"
 
@@ -241,7 +245,7 @@ async def test_the_dashboard_is_only_for_the_restaurants_own_managers(client):
 
     # The same token inside its own tenant answers, which is what makes the refusal
     # above isolation rather than a broken fixture.
-    own = await client.get("/v1/dashboard", headers=headers(manager))
+    own = await client.get("/r/nile-table/v1/dashboard", headers=headers(manager))
     assert own.status_code == 200, own.text
     assert own.json()["branch"]["id"] == BRANCH
     assert {row["label"] for row in own.json()["occupancy"]}.isdisjoint(
@@ -257,6 +261,6 @@ async def test_the_dashboard_is_only_for_the_restaurants_own_managers(client):
     assert cedar_labels.isdisjoint({f"T{number:02d}" for number in range(1, 11)})
 
     # The day is a calendar date, not free text.
-    bad_day = await client.get("/v1/dashboard/not-a-date", headers=headers(manager))
+    bad_day = await client.get("/r/nile-table/v1/dashboard/not-a-date", headers=headers(manager))
     assert bad_day.status_code == 400, bad_day.text
     assert bad_day.json()["error"]["code"] == "INVALID_REQUEST"
