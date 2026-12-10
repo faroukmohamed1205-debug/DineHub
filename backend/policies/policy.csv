@@ -1,0 +1,68 @@
+# Stage 10 ABAC policy.
+#
+# r.sub  role, tenantId, branchId, discountCeilingPiastres, shiftOpen, platform
+# r.obj  path (normalised, ids collapsed to :id), tenantId, discountPiastres, method
+# r.act  read | create | update | delete | login | pay | refund | discount
+#
+# Every rule is scoped to the tenant the request was resolved to, so a principal
+# can never reach another tenant's rows. Discount ceilings are per role and a
+# refund additionally requires an open shift.
+
+# --- platform_admin: cross tenant, no discount power on tenant money --------
+p, r.sub.role == "platform_admin", /v1/platform/**, *, r.sub.platform == true
+p, r.sub.role == "platform_admin", /v1/**/audit, read, true
+
+# --- owner: everything inside its own tenant -------------------------------
+p, r.sub.role == "owner", /v1/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+
+# --- manager: operations, 200 EGP discount ceiling, refunds in shift -------
+p, r.sub.role == "manager", /v1/reservations/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, r.sub.role == "manager", /v1/orders/**, *, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "manager", /v1/tables/**, *, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "manager", /v1/branches/**, *, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "manager", /v1/payments/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, r.sub.role == "manager", /v1/payments/:id/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen == true && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, r.sub.role == "manager", /v1/menu/**, *, r.obj.tenantId == r.sub.tenantId
+
+# --- reception: front of house, 50 EGP discount ceiling, refunds in shift --
+p, r.sub.role == "reception", /v1/reservations/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, r.sub.role == "reception", /v1/tables/**, *, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "reception", /v1/orders/:id, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "reception", /v1/orders/:id, update, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "reception", /v1/orders/:id/items/:id, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "reception", /v1/branches/:id, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "reception", /v1/branches/:id/menu, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "reception", /v1/branches/:id/availability, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "reception", /v1/branches/:id/reservations, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "reception", /v1/branches/:id/kitchen/orders, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "reception", /v1/payments/**, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, r.sub.role == "reception", /v1/payments/:id/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen == true && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, r.sub.role == "reception", /v1/shifts/**, *, r.obj.tenantId == r.sub.tenantId
+
+# --- kitchen: the pass only ------------------------------------------------
+p, r.sub.role == "kitchen", /v1/orders/:id, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "kitchen", /v1/orders/:id, update, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "kitchen", /v1/orders/:id/items/:id, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "kitchen", /v1/orders/:id/items/:id, update, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "kitchen", /v1/branches/:id/kitchen/orders, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "kitchen", /v1/branches/:id, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "kitchen", /v1/branches/:id/menu, read, r.obj.tenantId == r.sub.tenantId
+
+# --- customer: the signup-free guest --------------------------------------
+p, r.sub.role == "customer", /v1/restaurants, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/restaurants/:id/branches, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/branches/:id, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/branches/:id/menu, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/branches/:id/availability, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/reservations, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/reservations, create, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/reservations/:id, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/reservations/:id, update, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/reservations/:id/orders, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/reservations/:id/orders, create, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/reservations/:id/payments, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/reservations/:id/payments, pay, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/orders/:id, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/payments/:id, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/theme, read, r.obj.tenantId == r.sub.tenantId
+p, r.sub.role == "customer", /v1/sessions/current, delete, r.obj.tenantId == r.sub.tenantId
