@@ -210,8 +210,9 @@ async def test_the_manager_sees_the_whole_branch_in_one_read(client):
     # branch has not reached yet is empty rather than an error.
     today = await client.get("/v1/dashboard", headers=headers(manager))
     assert today.status_code == 200, today.text
-    assert today.json()["date"] == await app.state.db.fetchval(
-        "SELECT (clock_timestamp() AT TIME ZONE 'Africa/Cairo')::date").isoformat()
+    local_today = await app.state.db.fetchval(
+        "SELECT (clock_timestamp() AT TIME ZONE 'Africa/Cairo')::date")
+    assert today.json()["date"] == local_today.isoformat()
     future = await client.get("/v1/dashboard/2099-01-01", headers=headers(manager))
     assert future.status_code == 200 and future.json()["reservations"] == []
 
