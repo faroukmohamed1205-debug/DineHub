@@ -1,5 +1,6 @@
 import { ReactNode, useMemo } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
+import { useGuestCopy } from './guestCopy';
 import { Language, Theme, useTheme } from './theme';
 
 export function fade(hex: string, alpha: number) {
@@ -97,9 +98,9 @@ export function Loading() {
 }
 // A read that has not resolved yet, or that failed and can be retried.
 export function LoadState({ error, refresh }: { error?: string; refresh: () => void }) {
-  const { language } = useTheme();
+  const { en, t } = useGuestCopy();
   return error ? <>
-    <Copy tone="error">{error}</Copy>
-    <Button label={language === 'en' ? 'Try again' : 'إعادة المحاولة'} onPress={refresh} secondary />
+    <Copy tone="error">{t(error)}</Copy>
+    <Button label={en ? 'Try again' : 'إعادة المحاولة'} onPress={refresh} secondary />
   </> : <Loading />;
 }
