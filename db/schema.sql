@@ -3,11 +3,12 @@
 --
 -- The two database roles must be created *outside* a transaction block, because
 -- CREATE ROLE refuses to run inside one and a DO block is always a transaction.
--- psql's \gexec runs each emitted statement only when the role is still missing,
--- which is the IF NOT EXISTS behaviour CREATE ROLE itself lacks.
-SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE', wanted)
-FROM unnest(ARRAY['dinehub_migrator', 'dinehub_app']) AS wanted
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = wanted)
+-- psql's \gexec runs each row the query returns as a statement, which gives us the
+-- IF NOT EXISTS behaviour CREATE ROLE itself lacks. The query deliberately has no
+-- trailing semicolon: \gexec executes the buffer it sits after.
+SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE', wanted.role_name)
+FROM unnest(ARRAY['dinehub_migrator', 'dinehub_app']) AS wanted(role_name)
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = wanted.role_name)
   AND (SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user)
 \gexec
 
