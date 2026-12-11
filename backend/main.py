@@ -15,7 +15,10 @@ from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
-from . import auth, dashboard, orders, payments, platform_api, reservations, theme, transfers, websocket
+from . import (
+    auth, dashboard, onboarding, orders, payments, platform_api, reservations, theme, transfers,
+    websocket,
+)
 from .authorization import AuthorizationMiddleware, load_enforcer
 from .config import is_production
 from .core import Problem, error_response, log
@@ -60,7 +63,8 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, redirect_slashes=False, docs_url=None, redoc_url=None, openapi_url=None)
 for router in (
     reservations.router, orders.router, payments.router, transfers.router, theme.router,
-    auth.router, platform_api.router, websocket.router, dashboard.router,
+    auth.router, onboarding.router, onboarding.activation_router, platform_api.router,
+    websocket.router, dashboard.router,
 ):
     app.include_router(router)
 

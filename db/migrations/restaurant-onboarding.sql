@@ -14,7 +14,7 @@
 --    so they never reach `active_tenant_directory` and cannot take a booking.
 --
 -- Apply as the migration role, offline, with the API and the worker stopped.
--- Rollback: DROP the two tables and the two functions below; nothing else in the
+-- Rollback: DROP the two tables and the function below; nothing else in the
 -- schema references them.
 
 BEGIN;
@@ -25,7 +25,7 @@ BEGIN;
 -- creating a second restaurant.
 CREATE TABLE public.onboarding_drafts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    idempotency_key uuid NOT NULL,
+    idempotency_key uuid NOT NULL UNIQUE,
     request_hash bytea NOT NULL CHECK (octet_length(request_hash) = 32),
     slug public.tenant_slug NOT NULL UNIQUE,
     name text NOT NULL CHECK (length(btrim(name)) > 0),
@@ -35,8 +35,7 @@ CREATE TABLE public.onboarding_drafts (
     created_by uuid REFERENCES public.platform_admins (id),
     created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-    published_tenant_id uuid REFERENCES public.tenants (id),
-    UNIQUE (idempotency_key)
+    published_tenant_id uuid REFERENCES public.tenants (id)
 );
 CREATE INDEX onboarding_drafts_open ON public.onboarding_drafts (created_at DESC, id)
     WHERE status = 'draft';
@@ -67,9 +66,11 @@ CREATE POLICY tenant_isolation ON public.staff_activations
 
 -- The one privileged step. It runs as its owner (`dinehub_migrator`) so the caller
 -- never needs table rights on `tenants`, and it publishes the new tenant on the
--- connection before touching the tenant-owned tables, which keeps every forced
--- row level policy satisfied. `search_path` is pinned so the definer's name
--- resolution cannot be redirected.
+-- connection before touching the tenant-owned tables, which keeps every forced row
+-- level policy satisfied. The activation row is written here too, because at this
+-- point the caller's own tenant scope is still the operator's, not the new
+-- restaurant's. `search_path` is pinned so the definer's name resolution cannot be
+-- redirected.
 CREATE FUNCTION public.provision_tenant(
     p_slug text,
     p_name text,
@@ -77,7 +78,9 @@ CREATE FUNCTION public.provision_tenant(
     p_branch_name text,
     p_branch_address text,
     p_owner_email text,
-    p_theme jsonb
+    p_theme jsonb,
+    p_activation_hash bytea,
+    p_activation_expires timestamptz
 ) RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -86,6 +89,7 @@ AS $$
 DECLARE
     v_tenant uuid;
     v_restaurant uuid;
+    v_staff uuid;
 BEGIN
     INSERT INTO public.tenants (slug, name, status)
     VALUES (p_slug, p_name, 'active')
@@ -124,7 +128,11 @@ BEGIN
     -- The owner exists before anyone can sign in; the activation link is what
     -- turns it into a usable login, and until then `password_hash` stays NULL.
     INSERT INTO public.staff (tenant_id, branch_id, identity_subject, email, role, enabled)
-    VALUES (v_tenant, NULL, 'activation:' || gen_random_uuid()::text, p_owner_email, 'owner', true);
+    VALUES (v_tenant, NULL, 'activation:' || gen_random_uuid()::text, p_owner_email, 'owner', true)
+    RETURNING id INTO v_staff;
+
+    INSERT INTO public.staff_activations (tenant_id, staff_id, token_hash, expires_at)
+    VALUES (v_tenant, v_staff, p_activation_hash, p_activation_expires);
 
     RETURN v_tenant;
 END;
@@ -134,10 +142,12 @@ $$;
 -- the two tables it genuinely needs plus EXECUTE on the single provisioning step.
 GRANT SELECT, INSERT, UPDATE ON public.onboarding_drafts TO dinehub_app;
 GRANT SELECT, INSERT, UPDATE ON public.staff_activations TO dinehub_app;
-GRANT EXECUTE ON FUNCTION public.provision_tenant(text, text, text, text, text, text, jsonb)
-    TO dinehub_app;
+GRANT EXECUTE ON FUNCTION public.provision_tenant(
+    text, text, text, text, text, text, jsonb, bytea, timestamptz
+) TO dinehub_app;
 REVOKE ALL ON public.onboarding_drafts, public.staff_activations FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.provision_tenant(text, text, text, text, text, text, jsonb)
-    FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.provision_tenant(
+    text, text, text, text, text, text, jsonb, bytea, timestamptz
+) FROM PUBLIC;
 
 COMMIT;
