@@ -11,7 +11,7 @@ concurrency:
 
 # `pull-requests: write` is only used to publish what failed as a comment, so a
 # red job is readable without downloading an artifact. Nothing else here writes
-to the repository.
+# to the repository.
 permissions:
   contents: read
   pull-requests: write
@@ -219,9 +219,7 @@ jobs:
       - name: Collect container logs
         if: always()
         run: |
-          docker compose --env-file scripts/demo.env \
-            -f docker-compose.yml -f docker-compose.demo.yml \
-            logs --no-color --tail=300 > demo-containers.log 2>&1 || true
+          docker compose --env-file scripts/demo.env -f docker-compose.yml -f docker-compose.demo.yml logs --no-color --tail=300 > demo-containers.log 2>&1 || true
       # When this job is red the reason has to be readable in the pull request
       # itself, because the log artifact needs a download. Only the tail of the
       # demo's own logs is quoted; the demo never handles a secret.
