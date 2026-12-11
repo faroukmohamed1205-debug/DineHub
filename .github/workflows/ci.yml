@@ -47,9 +47,6 @@ jobs:
       PGPASSWORD: dinehub
       PGDATABASE: dinehub
       REDIS_URL: redis://127.0.0.1:6379/0
-      # On a laptop a missing Docker or a missing database may skip a check. In CI
-      # nothing may skip: the same condition must fail the job instead.
-      DINEHUB_REQUIRE_ALL_TESTS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -64,10 +61,15 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/schema.sql
           psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/seed.sql
+      # `set -o pipefail` is what makes a failing pytest fail this step: without
+      # it the exit status of `tee` is the step's status, so a red suite still
+      # reported green. `-ra` prints the skip reasons so they can never hide.
       - name: Run backend tests
         env:
           DINEHUB_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: python -m pytest tests -q -ra | tee pytest-report.txt
+        run: |
+          set -o pipefail
+          python -m pytest tests -q -ra | tee pytest-report.txt
       - name: Fail if any test was skipped
         if: always()
         run: |
