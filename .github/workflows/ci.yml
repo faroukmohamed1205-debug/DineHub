@@ -167,3 +167,46 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # The operator's target environment is his own laptop running this demo under
+  # Docker. Unit suites and image builds do not prove that journey still works,
+  # so this job boots exactly what `bash scripts/demo.sh` boots, then drives the
+  # live API with `bash scripts/demo-smoke.sh` (dev sign-in for all four roles,
+  # availability, a held reservation, a deposit, a kitchen order). Any new
+  # feature gets its assertion added to demo-smoke.sh so this job keeps covering
+  # the laptop path, and a failure always publishes the logs as an artifact
+  # instead of only saying the step failed.
+  demo:
+    name: Docker demo smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boot the demo
+        run: |
+          set -o pipefail
+          bash scripts/demo.sh 2>&1 | tee demo-boot.log
+      - name: Run the smoke test
+        run: |
+          set -o pipefail
+          bash scripts/demo-smoke.sh 2>&1 | tee demo-smoke.log
+      - name: Collect container logs
+        if: always()
+        run: |
+          docker compose --env-file scripts/demo.env \
+            -f docker-compose.yml -f docker-compose.demo.yml \
+            logs --no-color --tail=300 > demo-containers.log 2>&1 || true
+      - name: Annotate the failure
+        if: failure()
+        run: |
+          echo "::error::The Docker demo did not come up or its smoke test failed. Read the demo-logs artifact."
+          tail -n 60 demo-boot.log demo-smoke.log || true
+      - name: Upload the demo logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-logs
+          path: |
+            demo-boot.log
+            demo-smoke.log
+            demo-containers.log
