@@ -67,7 +67,7 @@ CREATE POLICY tenant_isolation ON public.staff_activations
 -- The one privileged step. It runs as its owner (`dinehub_migrator`) so the caller
 -- never needs table rights on `tenants`, and it publishes the new tenant on the
 -- connection before touching the tenant-owned tables, which keeps every forced row
--- level policy satisfied. The activation row is written here too, because at this
+-- level policy satisfied. The activation row is written here too, because at that
 -- point the caller's own tenant scope is still the operator's, not the new
 -- restaurant's. `search_path` is pinned so the definer's name resolution cannot be
 -- redirected.
