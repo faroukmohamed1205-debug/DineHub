@@ -38,6 +38,11 @@ p, anonymous, /v1/auth/login, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/auth/refresh, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/auth/activation, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/webhooks/wallet, pay, r.obj.tenantId == r.sub.tenantId
+# The local demo's own door: the two demo clients mint a session without an
+# identity provider, so they arrive anonymous. The route exists only while
+# DEV_AUTH=1 and the API refuses to start with DEV_AUTH in production, so this row
+# opens nothing on a real deployment.
+p, anonymous, /v1/dev/sessions, create, r.obj.tenantId == r.sub.tenantId
 
 # --- platform_admin: cross tenant, no power over tenant money --------------
 p, platform_admin, /v1/platform/*, *, r.sub.platform
