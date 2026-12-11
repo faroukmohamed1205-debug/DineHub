@@ -7,6 +7,8 @@ export type Session = {
 export type Page<T> = { items: T[]; nextCursor: string | null };
 export type Restaurant = { id: string; name: string };
 export type Branch = { id: string; name: string; timeZone: string };
+export type ServiceWindow = { opensAt: string; closesAt: string };
+export type ServiceHours = { timeZone: string; days: (ServiceWindow | null)[] | null };
 export type Table = { id: string; label: string; capacity: number };
 // The Stage 11 state machine: `held` is the search-step hold, the two awaiting
 // states belong to a transfer deposit, and `rejected` is reception's refusal.
@@ -34,6 +36,9 @@ export type Reservation = {
   tableId: string;
   customerPhone: string | null;
   noShow: boolean;
+  extendedUntil: string | null;
+  releasedAt: string | null;
+  balanceDuePiastres: number;
   partySize: number;
   slot: { startAt: string; endAt: string };
   status: ReservationStatus;
@@ -129,6 +134,8 @@ export function describe(error: unknown) {
     INVALID_STATE: "الحالة الحالية لا تسمح بتنفيذ الإجراء.",
     INVALID_REQUEST: "تحقق من البيانات المدخلة.",
     HOLD_EXPIRED: "انتهت مهلة الحجز المؤقت.",
+    OUTSIDE_SERVICE_HOURS: "مدة الجلسة تقع خارج مواعيد خدمة الفرع.",
+    TABLE_OCCUPIED: "الطاولة ما زالت مشغولة. انقل المجموعة الحالية أو حرّر الطاولة بعد مغادرتها.",
     SLOT_UNAVAILABLE: "الطاولة غير متاحة.",
     PAYMENT_EXISTS: "يوجد بالفعل طلب دفع لهذا العربون.",
     TRANSFER_EXISTS: "يوجد بالفعل إيصال تحويل مسجل لهذا الحجز.",

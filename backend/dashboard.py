@@ -92,18 +92,20 @@ ORDER BY d.submitted_at, d.id
 LIMIT 200
 """
 
-# Every table in the branch, with the party at it right now. The active-slot
-# exclusion constraint guarantees at most one match per table, so this stays a
-# plain left join rather than a lateral.
+# Prioritize physical occupation over the scheduled booking on the same table.
 TABLES = f"""
 SELECT t.id, t.label, t.capacity, t.mood::text AS zone,
        r.id AS reservation_id, r.status::text AS reservation_status,
-       r.party_size, upper(r.slot) AS until
+       r.party_size, upper(r.service_slot) AS until
 FROM tables t
-LEFT JOIN reservations r
-       ON r.tenant_id = t.tenant_id AND r.table_id = t.id
+LEFT JOIN LATERAL (
+    SELECT * FROM reservations r
+    WHERE r.tenant_id = t.tenant_id AND r.table_id = t.id AND r.released_at IS NULL
       AND r.status IN ({HOLDING})
-      AND r.slot @> clock_timestamp()
+      AND (r.status='seated' OR r.service_slot @> statement_timestamp())
+    ORDER BY (r.status='seated') DESC, r.id
+    LIMIT 1
+) r ON true
 WHERE t.branch_id = $1
 ORDER BY t.mood, t.label, t.id
 """

@@ -114,6 +114,8 @@ CREATE TABLE branches (
     name text NOT NULL,
     address text NOT NULL,
     time_zone text NOT NULL DEFAULT 'Africa/Cairo',
+    service_hours jsonb CHECK (service_hours IS NULL OR
+        (jsonb_typeof(service_hours) = 'array' AND jsonb_array_length(service_hours) = 7)),
     deposit_piastres piastres NOT NULL DEFAULT 0,
     UNIQUE (tenant_id, id),
     FOREIGN KEY (tenant_id, restaurant_id) REFERENCES restaurants (tenant_id, id)
@@ -257,6 +259,10 @@ CREATE TABLE reservations (
         AND NOT lower_inf(slot) AND NOT upper_inf(slot)
         AND isfinite(lower(slot)) AND isfinite(upper(slot))
     ),
+    extended_until timestamptz CHECK (extended_until IS NULL OR extended_until > upper(slot)),
+    released_at timestamptz,
+    service_slot tstzrange GENERATED ALWAYS AS
+        (tstzrange(lower(slot), COALESCE(extended_until, upper(slot)), '[)')) STORED,
     status reservation_status NOT NULL DEFAULT 'held',
     no_show boolean NOT NULL DEFAULT false,
     idempotency_key uuid NOT NULL,
@@ -270,6 +276,7 @@ CREATE TABLE reservations (
     UNIQUE (tenant_id, idempotency_key),
     FOREIGN KEY (tenant_id, table_id) REFERENCES tables (tenant_id, id),
     FOREIGN KEY (tenant_id, customer_id) REFERENCES customers (tenant_id, id),
+    CHECK (released_at IS NULL OR status IN ('seated','completed')),
     CHECK (NOT no_show OR status = 'cancelled'),
     CHECK (expires_at = created_at + interval '15 minutes'),
     CHECK (status <> 'awaiting_transfer' OR transfer_expires_at IS NOT NULL),
@@ -279,15 +286,15 @@ CREATE TABLE reservations (
         OR (status IN ('completed', 'cancelled', 'expired', 'rejected') AND active_position IS NULL)
     ),
     CONSTRAINT reservations_no_overlap
-        EXCLUDE USING gist (tenant_id WITH =, table_id WITH =, slot WITH &&)
-        WHERE (status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated'))
+        EXCLUDE USING gist (tenant_id WITH =, table_id WITH =, service_slot WITH &&)
+        WHERE (released_at IS NULL AND status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated'))
 );
 
--- Terminal records retain their historical slot and release both booking indexes.
--- Every state from `held` through `seated` still occupies the table, which is what
--- keeps the table reserved while a transfer waits for a receptionist's review.
-CREATE UNIQUE INDEX reservations_unique_table_slot ON reservations (tenant_id, table_id, slot)
-    WHERE status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated');
+-- Scheduled overlap and physical occupation have separate constraints.
+CREATE UNIQUE INDEX reservations_unique_table_slot ON reservations (tenant_id, table_id, service_slot)
+    WHERE released_at IS NULL AND status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated');
+CREATE UNIQUE INDEX reservations_one_occupant ON reservations (tenant_id, table_id)
+    WHERE status = 'seated' AND released_at IS NULL;
 CREATE UNIQUE INDEX reservations_max_three_active ON reservations (tenant_id, customer_id, active_position)
     WHERE status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated');
 CREATE INDEX reservations_hold_deadline ON reservations (tenant_id, expires_at, id) WHERE status = 'held';

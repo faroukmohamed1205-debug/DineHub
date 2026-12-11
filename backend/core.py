@@ -26,6 +26,7 @@ STATUS = {
     "UNAUTHENTICATED": 401, "FORBIDDEN": 403, "NOT_FOUND": 404,
     "METHOD_NOT_ALLOWED": 405, "PAYLOAD_TOO_LARGE": 413,
     "UNSUPPORTED_MEDIA_TYPE": 415, "RATE_LIMITED": 429,
+    "OUTSIDE_SERVICE_HOURS": 409, "TABLE_OCCUPIED": 409,
     "INTERNAL_ERROR": 500, "SERVICE_UNAVAILABLE": 503,
 }
 
@@ -95,8 +96,9 @@ class ContractRoute(APIRoute):
             allowed_query = {
                 "restaurants": {"limit", "cursor"},
                 "branches": {"limit", "cursor"},
+                "branch_tables": {"limit", "cursor"},
                 "menu": {"limit", "cursor"},
-                "availability": {"limit", "cursor", "startAt", "endAt", "partySize", "mood"},
+                "availability": {"limit", "cursor", "startAt", "endAt", "partySize", "mood", "nowOnly"},
                 "reservations": {"limit", "cursor", "status"},
                 "reservation_orders": {"limit", "cursor"},
                 "kitchen": {"limit", "cursor"},

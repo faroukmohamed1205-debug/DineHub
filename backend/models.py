@@ -110,6 +110,19 @@ class WalkIn(Input):
     durationMinutes: Annotated[StrictInt, Field(ge=1, le=480)]
 
 
+class ServiceWindow(Input):
+    opensAt: Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
+    closesAt: Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
+
+
+class ServiceHours(Input):
+    days: Annotated[list[ServiceWindow | None], Field(min_length=7, max_length=7)] | None
+
+
+class ExtendSitting(Input):
+    minutes: Annotated[StrictInt, Field(ge=1, le=480)]
+
+
 class TableMove(Input):
     reservationId: UUID
     destinationTableId: UUID

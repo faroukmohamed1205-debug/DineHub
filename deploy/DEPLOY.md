@@ -1,5 +1,8 @@
 # Deploy DineHub on one Ubuntu VPS
 
+For existing databases, apply the [branch service and occupation migration](branch-service-occupancy.md)
+before starting a release that uses it.
+
 ## 1. Install Docker
 
 Use a supported Ubuntu VPS. Run these commands as an administrator to install Docker Engine and the Compose plugin from Docker's apt repository.
