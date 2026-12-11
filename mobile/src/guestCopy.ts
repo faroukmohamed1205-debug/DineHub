@@ -2,6 +2,7 @@ import { money, slotLabel, Slot } from './api';
 import { useTheme } from './theme';
 
 const english: Record<string, string> = {
+  "القعدة لازم تكون بالكامل خلال مواعيد خدمة الفرع.": "The entire sitting must fit inside the branch’s service hours.",
   "المطاعم": "Restaurants",
   "اختار مطعم وشوف الترابيزات المتاحة.": "Choose a restaurant to see available tables.",
   "مفيش مطاعم متاحة دلوقتي.": "No restaurants are available right now.",

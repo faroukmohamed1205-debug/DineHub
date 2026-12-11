@@ -62,7 +62,7 @@ async def create_order(reservationId: UUID, body: OrderInput, request: Request, 
             return await order_json(db, await order(db, existing))
         booking = await reservation(db, reservationId, lock=True)
         reservation_access(principal, booking)
-        if booking["status"] not in {"confirmed", "seated"} or await db.fetchval(
+        if booking["status"] not in {"confirmed", "seated"} or booking["released_at"] is not None or await db.fetchval(
             """SELECT EXISTS(SELECT 1 FROM payments WHERE reservation_id=$1
                AND purpose='balance' AND status IN ('pending','paid'))""", reservationId,
         ):

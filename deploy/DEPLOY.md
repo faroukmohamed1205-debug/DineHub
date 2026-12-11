@@ -62,6 +62,9 @@ Use the same Compose project name for every command. PostgreSQL and Redis listen
 
 Use a dedicated DineHub database with an application-only `public` schema. The setup revokes implicit database and schema privileges from `PUBLIC` on this database. Grant `CONNECT` and the specific privileges needed by any separately managed operator or backup role.
 
+For existing databases, apply the [branch service and occupation migration](branch-service-occupancy.md)
+before starting a release that uses it.
+
 ### New empty database
 
 ```bash

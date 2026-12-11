@@ -1,3 +1,4 @@
+import json
 import os
 import secrets
 from contextlib import AsyncExitStack
@@ -14,9 +15,10 @@ from .core import (
     token_hash, unauthorized, verify_identity,
 )
 from .models import (
-    DEFAULT_SITTING_MINUTES, PHONE, Booking, Mood, ReservationStatus, ReservationUpdate, SessionProof, TableMove,
+    DEFAULT_SITTING_MINUTES, PHONE, Booking, ExtendSitting, Mood, ReservationStatus, ReservationUpdate, ServiceHours, SessionProof, TableMove,
     Timestamp, WalkIn,
 )
+from .service_hours import check_service_hours, schedule
 
 router = APIRouter(prefix="/v1", route_class=ContractRoute)
 # Every reservation read is tenant-scoped by the row level policy; the joins use the
@@ -35,6 +37,13 @@ SELECT r.id, t.branch_id, r.table_id, r.customer_id,
             ELSE decrypt_pii(c.name_enc) END AS customer_name,
        r.party_size,
        lower(r.slot) AS start_at, upper(r.slot) AS end_at,
+       r.extended_until, r.released_at,
+       GREATEST(0,
+           COALESCE((SELECT sum(total_piastres) FROM orders WHERE tenant_id=r.tenant_id
+                     AND reservation_id=r.id AND status='served'), 0)
+           - COALESCE((SELECT sum(amount_piastres-refunded_piastres) FROM payments WHERE tenant_id=r.tenant_id
+                       AND reservation_id=r.id AND status='paid'), 0)
+       )::bigint AS balance_due_piastres,
        CASE WHEN (r.status='held' AND r.expires_at <= clock_timestamp())
                  OR (r.status='awaiting_transfer' AND r.transfer_expires_at <= clock_timestamp())
             THEN 'expired' ELSE r.status::text END AS status,
@@ -51,7 +60,7 @@ LEFT JOIN deposit_transfers d ON d.tenant_id = r.tenant_id AND d.reservation_id 
 # Every state from `held` through `seated` still occupies the table. A transfer that
 # is waiting for the guest or for a receptionist therefore keeps its table, which is
 # what the spec means by "the table stays held for the slot".
-ACTIVE = "r.status IN ('held','awaiting_transfer','awaiting_review','confirmed','seated')"
+ACTIVE = "r.released_at IS NULL AND r.status IN ('held','awaiting_transfer','awaiting_review','confirmed','seated')"
 # A row only blocks a slot while it is genuinely live: a `held` row past its hold, or
 # an `awaiting_transfer` row past its transfer window, is already free for reuse even
 # if the sweeper has not written `expired` yet.
@@ -235,7 +244,8 @@ async def restaurants(request: Request):
 async def branches(restaurantId: UUID, request: Request):
     async with request.state.repo.scoped() as db:
         await exists(db, "restaurants", restaurantId)
-        return await page(db, request, "SELECT * FROM branches WHERE restaurant_id=$1", (restaurantId,))
+        return await page(db, request, "SELECT b.*, $2::int AS sitting_minutes FROM branches b WHERE restaurant_id=$1",
+                          (restaurantId, sitting_minutes()), render=lambda row: representation(row, "service_hours"))
 
 
 @router.get("/branches/{branchId}/menu")
@@ -246,15 +256,24 @@ async def menu(branchId: UUID, request: Request):
 
 
 @router.get("/branches/{branchId}/availability")
-async def availability(branchId: UUID, request: Request, startAt: Timestamp, endAt: Timestamp, partySize: int, mood: Mood | None = None):
+async def availability(branchId: UUID, request: Request, startAt: Timestamp, endAt: Timestamp,
+                       partySize: int, mood: Mood | None = None, nowOnly: bool = False):
     # Availability is a search window, so it still takes both ends. The booking form
     # no longer asks for a duration; the client asks "what is free from 20:00 for 90
     # minutes" using the same default the server uses.
-    check_interval(startAt, endAt)
+    if nowOnly:
+        if endAt <= startAt:
+            invalid("Choose an end after the start.")
+        duration = endAt - startAt
+        startAt = now()
+        endAt = startAt + duration
+    else:
+        check_interval(startAt, endAt)
     if not 1 <= partySize <= 32767:
         invalid("Party size must be from 1 to 32767.")
     async with request.state.repo.scoped() as db:
-        await exists(db, "branches", branchId)
+        branch = await service_branch(db, branchId)
+        check_service_hours(branch, startAt, endAt)
         return await page(
             db, request,
             f"""
@@ -263,9 +282,9 @@ async def availability(branchId: UUID, request: Request, startAt: Timestamp, end
             AND NOT EXISTS (
                 SELECT 1 FROM reservations r WHERE r.table_id=t.id AND {ACTIVE}
                 AND {LIVE}
-                AND r.slot && tstzrange($4,$5,'[)')
+                AND (r.service_slot && tstzrange($4,$5,'[)') OR ($6 AND r.status='seated'))
             )
-            """, (branchId, partySize, mood, startAt, endAt),
+            """, (branchId, partySize, mood, startAt, endAt, nowOnly),
         )
 
 
@@ -294,13 +313,14 @@ async def book(body: Booking, request: Request, response: Response):
                 await acquire_table_lock(redis, gate, owner)
                 gated = True
                 table = await db.fetchrow(
-                    """SELECT t.capacity, t.mood, b.deposit_piastres FROM tables t
+                    """SELECT t.capacity, t.mood, b.deposit_piastres, b.time_zone, b.service_hours FROM tables t
                        JOIN branches b ON b.tenant_id=t.tenant_id AND b.id=t.branch_id
-                       WHERE t.id=$1 FOR UPDATE OF t""",
+                       WHERE t.id=$1 FOR UPDATE OF t FOR SHARE OF b""",
                     body.tableId,
                 )
                 if table is None:
                     missing()
+                check_service_hours(table, start, end)
                 if body.partySize > table["capacity"]:
                     invalid("Party size exceeds the table capacity.")
                 if body.mood is not None and table["mood"] != body.mood:
@@ -328,7 +348,7 @@ async def book(body: Booking, request: Request, response: Response):
         except asyncpg.IntegrityConstraintViolationError as exc:
             if held:
                 await clear_hold(redis, held)
-            if exc.constraint_name in {"reservations_no_overlap", "reservations_unique_table_slot"}:
+            if exc.constraint_name in {"reservations_no_overlap", "reservations_unique_table_slot", "reservations_one_occupant"}:
                 raise Problem("SLOT_UNAVAILABLE", "The table is unavailable for this slot.") from exc
             if exc.constraint_name == "reservations_max_three_active":
                 raise Problem("ACTIVE_RESERVATION_LIMIT", "You already have three active reservations.") from exc
@@ -415,7 +435,12 @@ async def update_reservation(reservationId: UUID, body: ReservationUpdate, reque
                     _, credit = await settlement(db, reservationId)
                     unsettled = bool(credit)
             if not unsettled:
-                await db.execute("UPDATE reservations SET status=$2 WHERE id=$1", reservationId, target)
+                try:
+                    await db.execute("UPDATE reservations SET status=$2 WHERE id=$1", reservationId, target)
+                except asyncpg.UniqueViolationError as exc:
+                    if exc.constraint_name != "reservations_one_occupant":
+                        raise
+                    raise Problem("TABLE_OCCUPIED", "Another party is still seated at this table.") from exc
             row = await reservation(db, reservationId)
     redis = request.app.state.redis
     await changed_reservations(redis, [row])
@@ -448,8 +473,8 @@ async def require_seating_slot(db, table_id, party_size, capacity, slot):
     if await db.fetchval(
         f"""SELECT EXISTS(SELECT 1 FROM reservations r WHERE r.table_id=$1 AND {ACTIVE}
             AND {LIVE}
-            AND NOT (r.slot && $2::tstzrange)
-            AND (r.status='seated' OR r.slot @> statement_timestamp()))""", table_id, slot,
+            AND (r.status='seated' OR (NOT (r.service_slot && $2::tstzrange)
+                 AND r.service_slot @> statement_timestamp())))""", table_id, slot,
     ):
         raise Problem("SLOT_UNAVAILABLE", "The table is occupied or currently reserved.")
     return await expire(db, table=table_id, slot=slot)
@@ -469,7 +494,10 @@ async def walk_in(body: WalkIn, request: Request, response: Response):
                     return reservation_json(await reservation(db, existing))
                 capacities = await lock_staff_tables(db, redis, locks, principal, body.tableId)
                 start = now()
-                slot = asyncpg.Range(start, start + timedelta(minutes=body.durationMinutes))
+                end = start + timedelta(minutes=body.durationMinutes)
+                branch = await service_branch(db, principal["branch_id"], lock=True)
+                check_service_hours(branch, start, end)
+                slot = asyncpg.Range(start, end)
                 expired = await require_seating_slot(db, body.tableId, body.partySize, capacities[body.tableId], slot)
                 reservation_id = await db.fetchval(
                     """INSERT INTO reservations(table_id,party_size,slot,status,idempotency_key,request_hash,deposit_piastres)
@@ -478,7 +506,7 @@ async def walk_in(body: WalkIn, request: Request, response: Response):
                 )
                 row = await reservation(db, reservation_id)
     except (asyncpg.ExclusionViolationError, asyncpg.UniqueViolationError) as exc:
-        if exc.constraint_name not in {"reservations_no_overlap", "reservations_unique_table_slot"}:
+        if exc.constraint_name not in {"reservations_no_overlap", "reservations_unique_table_slot", "reservations_one_occupant"}:
             raise
         raise Problem("SLOT_UNAVAILABLE", "The table is unavailable for this slot.") from exc
     await changed_reservations(redis, [*expired, row])
@@ -532,10 +560,10 @@ async def move_party(tableId: UUID, body: TableMove, request: Request):
                     invalid("Choose a different destination table.")
                 row = await reservation(db, body.reservationId, lock=True)
                 reservation_access(principal, row)
-                if row["table_id"] != tableId or row["status"] != "seated":
+                if row["table_id"] != tableId or row["status"] != "seated" or row["released_at"] is not None:
                     raise Problem("INVALID_STATE", "The party must be seated at the source table.")
                 capacities = await lock_staff_tables(db, redis, locks, principal, tableId, body.destinationTableId)
-                slot = asyncpg.Range(row["start_at"], row["end_at"])
+                slot = asyncpg.Range(row["start_at"], row["extended_until"] or row["end_at"])
                 expired = await require_seating_slot(
                     db, body.destinationTableId, row["party_size"], capacities[body.destinationTableId], slot,
                 )
@@ -543,9 +571,109 @@ async def move_party(tableId: UUID, body: TableMove, request: Request):
                 await db.execute("INSERT INTO reservation_staff_actions(id,idempotency_key,request_hash) VALUES($1,$2,$3)", body.reservationId, key, digest)
                 row = await reservation(db, body.reservationId)
     except (asyncpg.ExclusionViolationError, asyncpg.UniqueViolationError) as exc:
-        if exc.constraint_name not in {"reservations_no_overlap", "reservations_unique_table_slot"}:
+        if exc.constraint_name not in {"reservations_no_overlap", "reservations_unique_table_slot", "reservations_one_occupant"}:
             raise
         raise Problem("SLOT_UNAVAILABLE", "The table is unavailable for this slot.") from exc
     await changed_reservations(redis, [*expired, row])
     await publish(redis, [kitchen_topic(row)])
     return reservation_json(row)
+
+
+async def service_branch(db, branch_id, *, lock=False):
+    query = "SELECT time_zone,service_hours FROM branches WHERE id=$1"
+    row = await db.fetchrow(query + (" FOR SHARE" if lock else ""), branch_id)
+    if row is None:
+        missing()
+    return row
+
+
+def staff_branch(principal, branch_id):
+    if principal["role"] != "owner" and principal["branch_id"] != branch_id:
+        missing()
+
+
+@router.get("/branches/{branchId}/service-hours")
+async def service_hours(branchId: UUID, request: Request):
+    async with request.state.repo.scoped() as db:
+        principal = await actor(request, db)
+        staff_branch(principal, branchId)
+        branch = await service_branch(db, branchId)
+    return {"timeZone": branch["time_zone"], "days": schedule(branch)}
+
+
+@router.patch("/branches/{branchId}/service-hours")
+async def set_service_hours(branchId: UUID, body: ServiceHours, request: Request):
+    async with request.state.repo.scoped() as db:
+        principal = await actor(request, db)
+        if principal["role"] not in {"manager", "owner"}:
+            forbidden()
+        staff_branch(principal, branchId)
+        days = body.model_dump()["days"]
+        row = await db.fetchrow(
+            "UPDATE branches SET service_hours=$2 WHERE id=$1 RETURNING time_zone,service_hours",
+            branchId, json.dumps(days) if days is not None else None,
+        )
+        if row is None:
+            missing()
+    await publish(request.app.state.redis, [f"branch.{branchId}.availability"])
+    return {"timeZone": row["time_zone"], "days": schedule(row)}
+
+
+@router.get("/branches/{branchId}/tables")
+async def branch_tables(branchId: UUID, request: Request):
+    async with request.state.repo.scoped() as db:
+        principal = await actor(request, db)
+        staff_branch(principal, branchId)
+        await exists(db, "branches", branchId)
+        return await page(db, request, "SELECT id,label,capacity FROM tables WHERE branch_id=$1", (branchId,))
+
+
+async def change_sitting(request, reservation_id, minutes=None):
+    async with request.state.repo.scoped() as db, db.transaction():
+        principal = await actor(request, db)
+        require_reception(principal)
+        key, digest, existing = await keyed(
+            db, request, principal, "reservation_staff_actions", {"minutes": minutes} if minutes is not None else None,
+        )
+        row = await reservation(db, existing or reservation_id, lock=not existing)
+        reservation_access(principal, row)
+        if existing:
+            return reservation_json(row)
+        if row["status"] != "seated":
+            raise Problem("INVALID_STATE", "Only a seated party can use this action.")
+        expired = []
+        if minutes is None:
+            if row["released_at"] is None:
+                await db.execute("UPDATE reservations SET released_at=clock_timestamp() WHERE id=$1", reservation_id)
+        else:
+            if row["released_at"] is not None:
+                raise Problem("INVALID_STATE", "The party has already left.")
+            start = row["extended_until"] or row["end_at"]
+            end = max(start, now()) + timedelta(minutes=minutes)
+            branch = await service_branch(db, row["branch_id"], lock=True)
+            check_service_hours(branch, row["start_at"], end)
+            slot = asyncpg.Range(start, end)
+            expired = await expire(db, table=row["table_id"], slot=slot)
+            try:
+                await db.execute("UPDATE reservations SET extended_until=$2 WHERE id=$1", reservation_id, end)
+            except (asyncpg.ExclusionViolationError, asyncpg.UniqueViolationError) as exc:
+                if exc.constraint_name not in {"reservations_no_overlap", "reservations_unique_table_slot"}:
+                    raise
+                raise Problem("EXTENSION_CONFLICT", "The extension conflicts with another booking.") from exc
+        await db.execute(
+            "INSERT INTO reservation_staff_actions(id,idempotency_key,request_hash) VALUES($1,$2,$3)",
+            reservation_id, key, digest,
+        )
+        row = await reservation(db, reservation_id)
+    await changed_reservations(request.app.state.redis, [*expired, row])
+    return reservation_json(row)
+
+
+@router.post("/reservations/{reservationId}/extend")
+async def extend_sitting(reservationId: UUID, body: ExtendSitting, request: Request):
+    return await change_sitting(request, reservationId, body.minutes)
+
+
+@router.post("/reservations/{reservationId}/release")
+async def release_sitting(reservationId: UUID, request: Request):
+    return await change_sitting(request, reservationId)

@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { all, api, ApiError, describe, money, type Branch, type Reservation, type Session, type Table, type Transfer } from "../lib/api";
+import { all, api, ApiError, describe, money, type Branch, type Reservation, type Session, type ServiceHours, type Table, type Transfer } from "../lib/api";
 import { Connection, useLive } from "../lib/live";
+import { ServiceHoursEditor } from "./service-hours";
 
 const reservationLabels = {
   held: "بانتظار العربون",
@@ -24,6 +25,7 @@ const methodLabels: Record<string, string> = {
 };
 
 const tableStates = {
+  unavailable: { label: "غير متاحة الآن", colors: "status-tone status-stone" },
   available: { label: "متاحة", colors: "status-tone status-emerald" },
   held: { label: "محجوزة مؤقتًا", colors: "status-tone status-amber" },
   booked: { label: "محجوزة", colors: "status-tone status-blue" },
@@ -40,7 +42,7 @@ function Receipt({ transfer, token }: { transfer: Transfer; token: string }) {
     if (!target || !target.startsWith("/")) return;
     const controller = new AbortController();
     let objectUrl = "";
-    fetch(`/api/dinehub${target}`, {
+    fetch(`/api/dinehub${target.replace(/^\/v1/, "")}`, {
       headers: { Authorization: `Bearer ${token}` }, signal: controller.signal, cache: "no-store",
     }).then(response => {
       if (!response.ok) throw new Error(String(response.status));
@@ -65,13 +67,14 @@ function Receipt({ transfer, token }: { transfer: Transfer; token: string }) {
 export function Reception({ session, branch, onExpired }: { session: Session; branch: Branch; onExpired: () => void }) {
   const token = session.sessionToken;
   const topics = useMemo(() => [`branch.${branch.id}.availability`, `branch.${branch.id}.reservations`], [branch.id]);
-  const tableCatalog = useRef(new Map<string, Table>());
+  const [clock, setClock] = useState(Date.now);
   const load = useCallback(async (signal: AbortSignal) => {
-    const start = Date.now() + 5_000;
+    const start = Date.now();
     const query = new URLSearchParams({
       startAt: new Date(start).toISOString(),
       endAt: new Date(start + 60_000).toISOString(),
       partySize: "1",
+      nowOnly: "true",
     });
     // A kitchen account may open this screen without review rights; only the queue
     // call is optional, the rest must still fail loudly.
@@ -79,16 +82,25 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
       if (error instanceof ApiError && error.code === "FORBIDDEN") return [] as Transfer[];
       throw error;
     });
-    const [reservations, available, transfers] = await Promise.all([
+    const [reservations, available, transfers, tables, hours] = await Promise.all([
       all<Reservation>("reservations", token, signal),
-      all<Table>(`branches/${branch.id}/availability?${query}`, token, signal),
+      all<Table>(`branches/${branch.id}/availability?${query}`, token, signal).catch(error => {
+        if (error instanceof ApiError && error.code === "OUTSIDE_SERVICE_HOURS") return [];
+        throw error;
+      }),
       queue,
+      all<Table>(`branches/${branch.id}/tables`, token, signal),
+      api<ServiceHours>(`branches/${branch.id}/service-hours`, { token, signal }),
     ]);
     signal.throwIfAborted();
-    for (const table of available) tableCatalog.current.set(table.id, table);
-    return { reservations, available, transfers, catalog: new Map(tableCatalog.current), start, end: start + 60_000 };
+    return { reservations, available, transfers, catalog: new Map(tables.map(table => [table.id, table])), hours };
   }, [branch.id, token]);
   const { snapshot, error, connection, refresh } = useLive(session, topics, load, onExpired);
+  useEffect(() => {
+    const tick = setInterval(() => setClock(Date.now()), 5_000);
+    const reload = setInterval(refresh, 30_000);
+    return () => { clearInterval(tick); clearInterval(reload); };
+  }, [refresh]);
   const [busy, setBusy] = useState("");
   const [feedback, setFeedback] = useState("");
   const [selectedTable, setSelectedTable] = useState("");
@@ -98,22 +110,22 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
   const actionKeys = useRef(new Map<string, string>());
   const paymentKeys = useRef(new Map<string, string>());
 
-  // The availability endpoint supplies labels only for tables it returns.
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: branch.timeZone, dateStyle: "short" });
-  const now = new Date();
+  const now = new Date(clock);
   const today = snapshot?.reservations.filter(row => row.status === "seated" || day.format(new Date(row.slot.startAt)) === day.format(now)) ?? [];
   const transfers = snapshot?.transfers ?? [];
   const time = new Intl.DateTimeFormat("ar-EG", { timeZone: branch.timeZone, hour: "numeric", minute: "2-digit" });
   const catalog = snapshot?.catalog;
   const tables = new Map<string, keyof typeof tableStates>();
   if (snapshot) {
+    for (const table of snapshot.catalog.values()) tables.set(table.id, "unavailable");
     for (const table of snapshot.available) tables.set(table.id, "available");
     for (const row of snapshot.reservations) {
-      if (row.status === "seated") {
+      if (row.status === "seated" && !row.releasedAt) {
         tables.set(row.tableId, "seated");
       } else if (
         tables.get(row.tableId) !== "seated" &&
-        Date.parse(row.slot.startAt) < snapshot.end && Date.parse(row.slot.endAt) > snapshot.start
+        Date.parse(row.slot.startAt) <= clock && Date.parse(row.extendedUntil ?? row.slot.endAt) > clock
       ) {
         // A held search slot, a guest inside the transfer window and a claim a
         // receptionist is reviewing all keep the table out of availability.
@@ -140,19 +152,22 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
     }
   }
 
-  async function mutate(row: Reservation, action: "confirm" | "cancelled" | "seated" | "no-show" | "completed") {
+  async function mutate(row: Reservation, action: "confirm" | "balance" | "cancelled" | "seated" | "no-show" | "completed") {
     if (busy || connection !== "online") return;
     if (action === "confirm" && !window.confirm(`هل استلمت العربون نقدًا بقيمة ${money(row.depositPiastres)}؟`)) return;
+    if (action === "balance" && !window.confirm(`هل استلمت الرصيد نقدًا بقيمة ${money(row.balanceDuePiastres)}؟`)) return;
     if (action === "cancelled" && !window.confirm("هل تريد إلغاء هذا الحجز؟")) return;
     if (action === "no-show" && !window.confirm("هل تريد تسجيل عدم حضور هذه المجموعة؟")) return;
     setBusy(row.id);
     setFeedback("");
     try {
-      if (action === "confirm") {
-        const key = paymentKeys.current.get(row.id) ?? crypto.randomUUID();
-        paymentKeys.current.set(row.id, key);
+      if (action === "confirm" || action === "balance") {
+        const purpose = action === "confirm" ? "deposit" : "balance";
+        const signature = `${row.id}:${purpose}`;
+        const key = paymentKeys.current.get(signature) ?? crypto.randomUUID();
+        paymentKeys.current.set(signature, key);
         await api(`reservations/${row.id}/payments`, {
-          method: "POST", token, key, body: { purpose: "deposit", method: "cash" },
+          method: "POST", token, key, body: { purpose, method: "cash" },
         });
       } else if (action === "no-show") {
         await postAction(`reservations/${row.id}/no-show`);
@@ -203,10 +218,34 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
   const canAct = connection === "online" && !busy;
 
   const available = [...tables].filter(([, state]) => state === "available").map(([id]) => id);
-  const movable = snapshot?.reservations.filter(row => row.status === "seated") ?? [];
+  const moveTargets = [...tables].filter(([, state]) => state === "available" || state === "unavailable").map(([id]) => id);
+  const movable = snapshot?.reservations.filter(row => row.status === "seated" && !row.releasedAt) ?? [];
   const partyAt = (table: string) => movable.find(row => row.tableId === table);
 
-  async function runSeatingAction(path: string, body: object) {
+  const busyBookings = new Map(movable.map(row => [row.tableId, row]));
+  const overrun = (row?: Reservation) => row?.status === "seated" && !row.releasedAt &&
+    Date.parse(row.extendedUntil ?? row.slot.endAt) <= clock;
+  const blocked = (row: Reservation) => {
+    const occupant = busyBookings.get(row.tableId);
+    return row.status === "confirmed" && occupant && overrun(occupant);
+  };
+
+  async function saveServiceHours(days: ServiceHours["days"]) {
+    setBusy("service-hours");
+    setFeedback("");
+    try {
+      await api(`branches/${branch.id}/service-hours`, { method: "PATCH", token, body: { days } });
+      setFeedback("تم حفظ مواعيد الخدمة.");
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "UNAUTHENTICATED") onExpired();
+      else setFeedback(describe(error));
+    } finally {
+      refresh();
+      setBusy("");
+    }
+  }
+
+  async function runSeatingAction(path: string, body?: object) {
     setBusy(path);
     setFeedback("");
     try {
@@ -237,7 +276,11 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
 
   async function move(tableId: string, destinationTableId: string) {
     const party = partyAt(tableId);
-    if (!canAct || !party || !available.includes(destinationTableId)) return;
+    if (!canAct || !party || !moveTargets.includes(destinationTableId)) return;
+    if ((catalog?.get(destinationTableId)?.capacity ?? 0) < party.partySize) {
+      setFeedback("سعة الطاولة أقل من عدد الضيوف.");
+      return;
+    }
     if (await runSeatingAction(`tables/${tableId}/move`, {
       reservationId: party.id, destinationTableId,
     })) setMoveSource("");
@@ -253,6 +296,11 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
       </div>
       {error && <p className="notice" role="alert">{error} <button className="underline" onClick={refresh}>إعادة التحميل</button></p>}
       {feedback && <p className="notice" role="status">{feedback}</p>}
+      {session.principal.role === "manager" && snapshot?.hours && <details className="panel">
+        <summary className="cursor-pointer text-xl font-bold">مواعيد خدمة الفرع</summary>
+        <ServiceHoursEditor key={JSON.stringify(snapshot.hours)} hours={snapshot.hours}
+          busy={!canAct} save={saveServiceHours} />
+      </details>}
       <section className="panel">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-bold">تحويلات بانتظار المراجعة</h2>
@@ -313,7 +361,7 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
               }}
               onDragEnd={() => setDragSource("")}
               onDragOver={event => {
-                if (canAct && dragSource && state === "available") event.preventDefault();
+                if (canAct && dragSource && moveTargets.includes(id)) event.preventDefault();
               }}
               onDrop={event => {
                 event.preventDefault();
@@ -322,13 +370,13 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
               }}
               className={`rounded-xl border p-3 text-start ${tableStates[state].colors} ${selectedTable === id ? "ring-2 ring-brand" : ""}`}>
               <span className="block text-lg font-bold" dir="auto">{tableName(id)}</span>
-              <span className="block text-sm">{tableStates[state].label}</span>
+              <span className="block text-sm">{overrun(partyAt(id)) ? "تجاوز وقت الجلسة" : tableStates[state].label}</span>
               {catalog?.has(id) && <span className="text-xs">{catalog?.get(id)?.capacity.toLocaleString("ar-EG")} مقاعد</span>}
             </button>
           ))}
         </div>
         {!tables.size && <p className="text-sm text-muted">{snapshot ? "لا توجد طاولات في نتيجة التوفّر الحالية." : "جارٍ تحميل خريطة الطاولات…"}</p>}
-        {movable.length > 0 && available.length > 0 && <form className="mt-4 flex flex-wrap items-end gap-3"
+        {movable.length > 0 && moveTargets.length > 0 && <form className="mt-4 flex flex-wrap items-end gap-3"
           onSubmit={event => {
             event.preventDefault();
             void move(moveSource, String(new FormData(event.currentTarget).get("destination")));
@@ -342,7 +390,8 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
           <label className="grid gap-1">إلى
             <select className="secondary" name="destination" defaultValue="" required>
               <option value="" disabled>اختر طاولة متاحة</option>
-              {available.map(id => <option key={id} value={id}>{tableName(id)}</option>)}
+              {moveTargets.filter(id => (catalog?.get(id)?.capacity ?? 0) >= (partyAt(moveSource)?.partySize ?? 0))
+                .map(id => <option key={id} value={id}>{tableName(id)}</option>)}
             </select>
           </label>
           <button className="secondary" disabled={!canAct}>نقل المجموعة</button>
@@ -360,6 +409,13 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
               <div className="space-y-1">
                 <p className="font-bold">طاولة <bdi>{tableName(row.tableId)}</bdi> · {time.format(new Date(row.slot.startAt))}</p>
                 <p className="text-sm text-muted">{row.noShow ? "لم يحضر" : reservationLabels[row.status]} · {row.partySize.toLocaleString("ar-EG")} ضيوف · <bdi>{row.customerPhone ?? "دون حجز"}</bdi></p>
+                {overrun(row) && <p className="font-bold">تجاوز وقت الجلسة · كانت تنتهي {time.format(new Date(row.extendedUntil ?? row.slot.endAt))}
+                  {snapshot?.reservations.some(other => other.id !== row.id && other.tableId === row.tableId && other.status === "confirmed") && " · يوجد حجز تالي متأثر"}
+                </p>}
+                {blocked(row) && <p className="font-bold">الحجز متأثر: المجموعة السابقة ما زالت على الطاولة</p>}
+                {row.status === "seated" && row.releasedAt && <p className="font-bold">الطاولة اتفرغت · الحساب مفتوح لحد التسوية</p>}
+                {row.status === "seated" && row.balanceDuePiastres > 0 &&
+                  <p className="text-sm">الرصيد المستحق: <bdi>{money(row.balanceDuePiastres)}</bdi></p>}
                 <p className="text-sm">العربون: <bdi>{money(row.depositPiastres)}</bdi></p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -367,8 +423,27 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
                 {row.status === "confirmed" && <button className="action" disabled={!canAct} onClick={() => void mutate(row, "seated")}>تسجيل الجلوس</button>}
                 {row.status === "confirmed" && Date.parse(row.slot.startAt) <= now.getTime() &&
                   <button className="secondary" disabled={!canAct} onClick={() => void mutate(row, "no-show")}>تسجيل عدم الحضور</button>}
-                {row.status === "seated" && !row.customerPhone &&
-                  <button className="secondary" disabled={!canAct} onClick={() => void mutate(row, "completed")}>إنهاء الجلسة</button>}
+                {row.status === "seated" && !row.releasedAt && <>
+                  <button className="secondary" disabled={!canAct} onClick={() => {
+                    const input = window.prompt("مدة التمديد بالدقائق", "15");
+                    if (!input) return;
+                    const minutes = Number(input);
+                    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 480) {
+                      setFeedback("اختار مدة صحيحة من دقيقة إلى ٤٨٠ دقيقة.");
+                      return;
+                    }
+                    void runSeatingAction(`reservations/${row.id}/extend`, { minutes });
+                  }}>تمديد الجلسة</button>
+                  <button className="secondary" disabled={!canAct} onClick={() => {
+                    if (window.confirm("هل غادرت المجموعة الطاولة؟ الحساب سيبقى متاحًا للتسوية.")) {
+                      void runSeatingAction(`reservations/${row.id}/release`);
+                    }
+                  }}>تحرير الطاولة</button>
+                </>}
+                {row.status === "seated" && row.balanceDuePiastres > 0 &&
+                  <button className="secondary" disabled={!canAct} onClick={() => void mutate(row, "balance")}>تسجيل سداد الرصيد</button>}
+                {row.status === "seated" &&
+                  <button className="secondary" disabled={!canAct} onClick={() => void mutate(row, "completed")}>إغلاق الحساب بعد التسوية</button>}
                 {["held", "awaiting_transfer", "confirmed"].includes(row.status) && <button className="secondary" disabled={!canAct} onClick={() => void mutate(row, "cancelled")}>رفض الحجز</button>}
               </div>
             </article>
