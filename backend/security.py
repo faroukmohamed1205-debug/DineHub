@@ -6,7 +6,6 @@ only as a SHA-256 digest, and rotate on every use; replaying a rotated token
 revokes the whole family.
 """
 import hashlib
-import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -14,6 +13,8 @@ from uuid import uuid4
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+
+from .config import read_secret
 
 ACCESS_TTL = timedelta(minutes=15)
 REFRESH_TTL = timedelta(days=30)
@@ -28,12 +29,7 @@ class TokenRejected(Exception):
 
 
 def signing_secret():
-    secret = os.environ.get("JWT_SECRET")
-    if secret:
-        return secret
-    if os.getenv("DINEHUB_ENV", "").strip().lower() == "production":
-        raise RuntimeError("JWT_SECRET must be set in production.")
-    return DEVELOPMENT_SECRET
+    return read_secret("JWT_SECRET", DEVELOPMENT_SECRET)
 
 
 def hash_password(password):

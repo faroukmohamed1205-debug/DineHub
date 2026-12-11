@@ -7,7 +7,7 @@ export const moods = {
 export type Mood = keyof typeof moods;
 export type Slot = { startAt: string; endAt: string };
 export type Restaurant = { id: string; name: string };
-export type Branch = { id: string; restaurantId: string; name: string; address: string; timeZone: string; depositPiastres: number };
+export type Branch = { id: string; restaurantId: string; name: string; address: string; timeZone: string; sittingMinutes?: number; depositPiastres: number };
 export type Table = { id: string; branchId: string; label: string; capacity: number; mood: Mood };
 // The house sitting length. The customer picks a start time; the server fills the
 // end, and the app only needs this to ask availability for the same window.
@@ -65,6 +65,7 @@ const errors: Record<string, string> = {
   FORBIDDEN: 'الحساب ده مش متاح للعملية دي.',
   NOT_FOUND: 'البيانات دي مش موجودة.',
   RATE_LIMITED: 'استنى شوية وحاول تاني.',
+  OUTSIDE_SERVICE_HOURS: 'القعدة لازم تكون بالكامل خلال مواعيد خدمة الفرع.',
   SLOT_UNAVAILABLE: 'الترابيزة اتاخدت في المعاد ده. اختار ترابيزة تانية.',
   ACTIVE_RESERVATION_LIMIT: 'عندك ٣ حجوزات شغالة. الغِ حجز عشان تقدر تحجز تاني.',
   HOLD_EXPIRED: 'مهلة الحجز خلصت.',

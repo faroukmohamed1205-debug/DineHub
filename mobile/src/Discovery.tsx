@@ -73,7 +73,7 @@ export function Tables({ branch, initial, choose }: { branch: Branch; initial?: 
     setSearch({
       slot: {
         startAt: new Date(startAt).toISOString(),
-        endAt: new Date(startAt + DEFAULT_SITTING_MINUTES * 60_000).toISOString(),
+        endAt: new Date(startAt + (branch.sittingMinutes ?? DEFAULT_SITTING_MINUTES) * 60_000).toISOString(),
       },
       partySize,
       mood: selectedMood,

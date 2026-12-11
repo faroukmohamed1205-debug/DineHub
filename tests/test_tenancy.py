@@ -1,4 +1,3 @@
-import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -163,7 +162,12 @@ async def test_reception_of_one_tenant_cannot_reach_another(client):
 async def test_forged_tenant_id_in_body_sees_no_foreign_data(client, monkeypatch):
     """Deliverable 9(b): a body tenant_id is never trusted and buys no foreign rows."""
     token, _ = await guest_token(client, monkeypatch)
-    foreign_booking, _ = await foreign_rows(CEDAR, CEDAR_TABLE)
+    foreign_table = await app.state.db.fetchval(
+        """INSERT INTO tables(tenant_id,branch_id,label,capacity,mood)
+           SELECT tenant_id,branch_id,$2,capacity,mood FROM tables WHERE id=$1 RETURNING id""",
+        UUID(CEDAR_TABLE), f"Fixture {uuid4().hex[:8]}",
+    )
+    foreign_booking, _ = await foreign_rows(CEDAR, str(foreign_table))
     slot = datetime.now(UTC) + timedelta(days=20, microseconds=secrets.randbelow(500000))
     # The guest picks a start time only; the sitting length is the house default.
     booking = {
@@ -337,8 +341,8 @@ async def test_customer_phone_is_encrypted_at_rest(client, monkeypatch):
         row = await db.fetchrow(
             """SELECT encode(phone_enc,'escape') AS raw, decrypt_pii(phone_enc) AS plain,
                       name_enc, email_enc FROM customers
-               WHERE phone_hash=$1""",
-            hashlib.sha256(phone.encode()).digest(),
+               WHERE tenant_id=$2 AND phone_hash=phone_lookup($1, $2)""",
+            phone, UUID(NILE),
         )
     assert row is not None, "the guest session should have stored a customer"
     assert row["plain"] == phone

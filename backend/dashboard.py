@@ -55,9 +55,9 @@ SELECT r.id, r.table_id, t.label AS table_label, t.mood::text AS zone,
        CASE WHEN current_setting('app.pii_key', true) IS NULL THEN NULL
             ELSE decrypt_pii(c.phone_enc) END AS customer_phone,
        d.id AS transfer_id, d.status::text AS transfer_status,
-       d.amount_piastres AS transfer_amount_piastres, d.transfer_reference,
-       d.receipt_image_url AS transfer_receipt_url,
-       (d.receipt_image IS NOT NULL) AS transfer_has_receipt
+       d.amount_piastres AS transfer_amount_piastres, decrypt_pii(d.transfer_reference_enc) AS transfer_reference,
+       decrypt_pii(d.receipt_url_enc) AS transfer_receipt_url,
+       (d.receipt_image_enc IS NOT NULL) AS transfer_has_receipt
 FROM reservations r
 JOIN tables t ON t.tenant_id = r.tenant_id AND t.id = r.table_id
 LEFT JOIN customers c ON c.tenant_id = r.tenant_id AND c.id = r.customer_id
@@ -72,8 +72,8 @@ ORDER BY lower(r.slot), r.id
 # the chosen day by the moment it was decided.
 DEPOSITS = """
 SELECT d.id, d.reservation_id, d.status::text AS status, d.method::text AS method,
-       d.account_label, d.amount_piastres, d.transfer_reference, d.receipt_image_url,
-       (d.receipt_image IS NOT NULL) AS has_receipt_image,
+       d.account_label, d.amount_piastres, decrypt_pii(d.transfer_reference_enc) AS transfer_reference, decrypt_pii(d.receipt_url_enc) AS receipt_image_url,
+       (d.receipt_image_enc IS NOT NULL) AS has_receipt_image,
        d.submitted_at, d.reviewed_at, d.rejection_reason,
        r.party_size, lower(r.slot) AS start_at, upper(r.slot) AS end_at,
        t.label AS table_label, t.mood::text AS zone,
@@ -92,18 +92,20 @@ ORDER BY d.submitted_at, d.id
 LIMIT 200
 """
 
-# Every table in the branch, with the party at it right now. The active-slot
-# exclusion constraint guarantees at most one match per table, so this stays a
-# plain left join rather than a lateral.
+# Prioritize physical occupation over the scheduled booking on the same table.
 TABLES = f"""
 SELECT t.id, t.label, t.capacity, t.mood::text AS zone,
        r.id AS reservation_id, r.status::text AS reservation_status,
-       r.party_size, upper(r.slot) AS until
+       r.party_size, upper(r.service_slot) AS until
 FROM tables t
-LEFT JOIN reservations r
-       ON r.tenant_id = t.tenant_id AND r.table_id = t.id
+LEFT JOIN LATERAL (
+    SELECT * FROM reservations r
+    WHERE r.tenant_id = t.tenant_id AND r.table_id = t.id AND r.released_at IS NULL
       AND r.status IN ({HOLDING})
-      AND r.slot @> clock_timestamp()
+      AND (r.status='seated' OR r.service_slot @> statement_timestamp())
+    ORDER BY (r.status='seated') DESC, r.id
+    LIMIT 1
+) r ON true
 WHERE t.branch_id = $1
 ORDER BY t.mood, t.label, t.id
 """

@@ -6,6 +6,7 @@ request body or query string can choose the tenant: a ``tenant_id`` sent by a
 client is ignored, and the resolved tenant is what the repository boundary and
 the row level policies use.
 """
+import asyncio
 import os
 import re
 from dataclasses import dataclass
@@ -72,54 +73,50 @@ def host_of(scope):
 
 
 class TenantDirectory:
-    """Read-through cache over the tenants table.
+    """A bounded snapshot of active tenants, shared by requests and the worker.
 
-    Only hits are cached: a tenant created while the process is running is found
-    on the next request instead of after the cache expires.
+    The snapshot reads the narrow active tenant directory view, so resolving a
+    host name before tenant scope never needs a direct read of the tenants
+    table. Only hits are cached: a tenant created while the process is running
+    is found on the next request instead of after the cache expires.
     """
 
     def __init__(self, pool):
         self._pool = pool
         self._hits = {}
-        self._loaded = 0.0
+        self._expires_at = float("-inf")
+        self._lock = asyncio.Lock()
 
-    async def _refresh(self, slug=None):
-        if slug is None:
-            rows = await self._pool.fetch("SELECT id, slug, name FROM tenants WHERE status = 'active'")
-        else:
-            rows = await self._pool.fetch(
-                "SELECT id, slug, name FROM tenants WHERE slug = $1 AND status = 'active'", slug,
-            )
-        found = {row["slug"]: Tenant(row["id"], row["slug"], row["name"]) for row in rows}
-        self._hits.update(found)
-        return found
+    async def _snapshot(self, *, refresh=False):
+        # Serialize reads that refresh the snapshot. An older query cannot
+        # complete out of order and restore tenants removed by a newer query.
+        async with self._lock:
+            if refresh or monotonic() >= self._expires_at:
+                expires_at = monotonic() + CACHE_SECONDS
+                async with asyncio.timeout(CACHE_SECONDS):
+                    rows = await self._pool.fetch("SELECT id, slug, name FROM public.active_tenant_directory")
+                if monotonic() >= expires_at:
+                    raise TimeoutError("Tenant directory snapshot expired during refresh.")
+                self._hits = {row["slug"]: Tenant(row["id"], row["slug"], row["name"]) for row in rows}
+                self._expires_at = expires_at
+            return self._hits
 
     async def by_slug(self, slug):
-        tenant = self._hits.get(slug)
-        if tenant is not None:
-            return tenant
-        return (await self._refresh(slug)).get(slug)
+        return (await self._snapshot()).get(slug)
 
     async def default(self):
-        """The tenant used when the request names none.
-
-        ``DEFAULT_TENANT_SLUG`` wins - Golden Jewel unless a deployment says
-        otherwise - and otherwise the only active tenant is used, so a
-        single-tenant deployment keeps working on a bare host name.
-        """
-        if monotonic() - self._loaded > CACHE_SECONDS:
-            self._hits = await self._refresh()
-            self._loaded = monotonic()
+        """Use the configured active tenant or fall back to the only active tenant."""
+        active = await self._snapshot()
         slug = os.getenv("DEFAULT_TENANT_SLUG", "golden-jewel")
-        tenant = self._hits.get(slug)
-        if tenant is not None:
-            return tenant
-        active = list(self._hits.values())
-        return active[0] if len(active) == 1 else None
+        if slug in active:
+            return active[slug]
+        return next(iter(active.values())) if len(active) == 1 else None
 
     async def active(self):
-        await self._refresh()
-        return sorted(self._hits.values(), key=lambda tenant: tenant.slug)
+        # Every worker cycle asks the database. A successful read also updates
+        # request lookups, including removals and an empty active directory.
+        active = await self._snapshot(refresh=True)
+        return sorted(active.values(), key=lambda tenant: tenant.slug)
 
 
 async def resolve(directory, scope):

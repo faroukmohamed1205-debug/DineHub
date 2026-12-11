@@ -45,20 +45,6 @@ CREATE DOMAIN piastres AS bigint CHECK (VALUE BETWEEN 0 AND 9007199254740991);
 CREATE DOMAIN hex_colour AS text CHECK (VALUE ~ '^#[0-9a-f]{6}$');
 CREATE DOMAIN tenant_slug AS text CHECK (VALUE ~ '^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$');
 
--- Two database roles keep tenancy enforceable. `dinehub_migrator` owns the schema
--- and runs migrations; `dinehub_app` is the only role a tenant request ever runs
--- as. The application role is never a superuser and never holds BYPASSRLS, so the
--- row level policies below always apply to it.
---
--- Let the connecting role assume both, which is what the API does per request.
-DO $$
-BEGIN
-    EXECUTE format('GRANT dinehub_app TO %I', current_user);
-    EXECUTE format('GRANT dinehub_migrator TO %I', current_user);
-EXCEPTION WHEN OTHERS THEN
-    RAISE NOTICE 'role membership grant skipped: %', SQLERRM;
-END $$;
-
 CREATE TABLE tenants (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     slug tenant_slug NOT NULL UNIQUE,
@@ -66,6 +52,10 @@ CREATE TABLE tenants (
     status tenant_status NOT NULL DEFAULT 'active',
     created_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
+
+-- Narrow pre-tenant read for host/path resolution and the background worker.
+CREATE VIEW active_tenant_directory AS
+    SELECT id, slug, name FROM tenants WHERE status = 'active';
 
 -- The palette the guest app and the staff dashboard publish as CSS variables.
 -- A tenant without a row here falls back to the default theme in the clients.
@@ -124,6 +114,8 @@ CREATE TABLE branches (
     name text NOT NULL,
     address text NOT NULL,
     time_zone text NOT NULL DEFAULT 'Africa/Cairo',
+    service_hours jsonb CHECK (service_hours IS NULL OR
+        (jsonb_typeof(service_hours) = 'array' AND jsonb_array_length(service_hours) = 7)),
     deposit_piastres piastres NOT NULL DEFAULT 0,
     UNIQUE (tenant_id, id),
     FOREIGN KEY (tenant_id, restaurant_id) REFERENCES restaurants (tenant_id, id)
@@ -193,21 +185,6 @@ CREATE TABLE platform_admins (
     created_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
 
-CREATE TABLE sessions (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
-    token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
-    customer_phone phone_e164,
-    staff_id uuid,
-    platform_admin_id uuid REFERENCES platform_admins,
-    expires_at timestamptz NOT NULL,
-    revoked_at timestamptz,
-    UNIQUE (tenant_id, id),
-    FOREIGN KEY (tenant_id, staff_id) REFERENCES staff (tenant_id, id),
-    CHECK (num_nonnulls(customer_phone, staff_id, platform_admin_id) = 1)
-);
-CREATE INDEX sessions_by_tenant ON sessions (tenant_id);
-
 -- Rotating refresh tokens: a token is single use, its replacement is recorded and
 -- replaying a rotated token revokes the whole family.
 CREATE TABLE refresh_tokens (
@@ -251,6 +228,28 @@ CREATE FUNCTION decrypt_pii(ciphertext bytea) RETURNS text LANGUAGE sql STABLE A
                 ELSE pgp_sym_decrypt(ciphertext, current_setting('app.pii_key')) END
 $$;
 
+-- Tenant-scoped keyed phone lookup. The key is provided by the caller's transaction.
+CREATE FUNCTION phone_lookup(phone text, tenant uuid) RETURNS bytea LANGUAGE sql STABLE AS $$
+    SELECT hmac('dinehub-phone-v1:' || tenant::text || ':' || phone,
+                current_setting('app.pii_key'), 'sha256')
+$$;
+
+CREATE TABLE sessions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
+    token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
+    customer_id uuid,
+    staff_id uuid,
+    platform_admin_id uuid REFERENCES platform_admins,
+    expires_at timestamptz NOT NULL,
+    revoked_at timestamptz,
+    UNIQUE (tenant_id, id),
+    FOREIGN KEY (tenant_id, customer_id) REFERENCES customers (tenant_id, id),
+    FOREIGN KEY (tenant_id, staff_id) REFERENCES staff (tenant_id, id),
+    CONSTRAINT sessions_one_principal CHECK (num_nonnulls(customer_id, staff_id, platform_admin_id) = 1)
+);
+CREATE INDEX sessions_by_tenant ON sessions (tenant_id);
+
 -- A reservation's `slot` length is a house rule, not a customer choice: Stage 11
 -- removes the sitting-duration field from the booking form and the API fills the
 -- end of the slot from its own default. `expires_at` is the search-step hold (15
@@ -267,6 +266,10 @@ CREATE TABLE reservations (
         AND NOT lower_inf(slot) AND NOT upper_inf(slot)
         AND isfinite(lower(slot)) AND isfinite(upper(slot))
     ),
+    extended_until timestamptz CHECK (extended_until IS NULL OR extended_until > upper(slot)),
+    released_at timestamptz,
+    service_slot tstzrange GENERATED ALWAYS AS
+        (tstzrange(lower(slot), COALESCE(extended_until, upper(slot)), '[)')) STORED,
     status reservation_status NOT NULL DEFAULT 'held',
     no_show boolean NOT NULL DEFAULT false,
     idempotency_key uuid NOT NULL,
@@ -280,6 +283,7 @@ CREATE TABLE reservations (
     UNIQUE (tenant_id, idempotency_key),
     FOREIGN KEY (tenant_id, table_id) REFERENCES tables (tenant_id, id),
     FOREIGN KEY (tenant_id, customer_id) REFERENCES customers (tenant_id, id),
+    CHECK (released_at IS NULL OR status IN ('seated','completed')),
     CHECK (NOT no_show OR status = 'cancelled'),
     CHECK (expires_at = created_at + interval '15 minutes'),
     CHECK (status <> 'awaiting_transfer' OR transfer_expires_at IS NOT NULL),
@@ -289,15 +293,15 @@ CREATE TABLE reservations (
         OR (status IN ('completed', 'cancelled', 'expired', 'rejected') AND active_position IS NULL)
     ),
     CONSTRAINT reservations_no_overlap
-        EXCLUDE USING gist (tenant_id WITH =, table_id WITH =, slot WITH &&)
-        WHERE (status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated'))
+        EXCLUDE USING gist (tenant_id WITH =, table_id WITH =, service_slot WITH &&)
+        WHERE (released_at IS NULL AND status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated'))
 );
 
--- Terminal records retain their historical slot and release both booking indexes.
--- Every state from `held` through `seated` still occupies the table, which is what
--- keeps the table reserved while a transfer waits for a receptionist's review.
-CREATE UNIQUE INDEX reservations_unique_table_slot ON reservations (tenant_id, table_id, slot)
-    WHERE status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated');
+-- Scheduled overlap and physical occupation have separate constraints.
+CREATE UNIQUE INDEX reservations_unique_table_slot ON reservations (tenant_id, table_id, service_slot)
+    WHERE released_at IS NULL AND status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated');
+CREATE UNIQUE INDEX reservations_one_occupant ON reservations (tenant_id, table_id)
+    WHERE status = 'seated' AND released_at IS NULL;
 CREATE UNIQUE INDEX reservations_max_three_active ON reservations (tenant_id, customer_id, active_position)
     WHERE status IN ('held', 'awaiting_transfer', 'awaiting_review', 'confirmed', 'seated');
 CREATE INDEX reservations_hold_deadline ON reservations (tenant_id, expires_at, id) WHERE status = 'held';
@@ -413,9 +417,10 @@ CREATE TRIGGER reservations_state
 -- replays instead of double-posting.
 CREATE TABLE reservation_staff_actions (
     id uuid NOT NULL,
-    idempotency_key uuid PRIMARY KEY,
+    idempotency_key uuid NOT NULL,
     request_hash bytea NOT NULL CHECK (octet_length(request_hash) = 32),
     tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
+    PRIMARY KEY (tenant_id, idempotency_key),
     FOREIGN KEY (tenant_id, id) REFERENCES reservations (tenant_id, id)
 );
 CREATE INDEX reservation_staff_actions_by_tenant ON reservation_staff_actions (tenant_id);
@@ -516,10 +521,10 @@ CREATE TABLE deposit_transfers (
     account_number text,
     instapay_address text,
     amount_piastres piastres NOT NULL CHECK (amount_piastres > 0),
-    transfer_reference text NOT NULL CHECK (length(btrim(transfer_reference)) BETWEEN 4 AND 64),
-    -- Either a link to a receipt the guest already hosts, or the image itself.
-    receipt_image_url text CHECK (receipt_image_url IS NULL OR receipt_image_url ~ '^(https?://|/)'),
-    receipt_image bytea CHECK (receipt_image IS NULL OR octet_length(receipt_image) BETWEEN 1 AND 2097152),
+    transfer_reference_enc bytea NOT NULL,
+    receipt_url_enc bytea,
+    receipt_image_enc bytea,
+    receipt_closed_at timestamptz,
     receipt_content_type text CHECK (receipt_content_type IS NULL
         OR receipt_content_type IN ('image/png', 'image/jpeg', 'image/webp')),
     status transfer_status NOT NULL DEFAULT 'awaiting_review',
@@ -532,8 +537,10 @@ CREATE TABLE deposit_transfers (
     FOREIGN KEY (tenant_id, reservation_id) REFERENCES reservations (tenant_id, id),
     FOREIGN KEY (tenant_id, payment_id) REFERENCES payments (tenant_id, id),
     FOREIGN KEY (tenant_id, reviewed_by) REFERENCES staff (tenant_id, id),
-    CHECK (receipt_image_url IS NOT NULL OR receipt_image IS NOT NULL),
-    CHECK (receipt_content_type IS NULL OR receipt_image IS NOT NULL),
+    CONSTRAINT review_requires_receipt CHECK (
+        status <> 'awaiting_review' OR receipt_url_enc IS NOT NULL OR receipt_image_enc IS NOT NULL
+    ),
+    CONSTRAINT receipt_type_requires_image CHECK (receipt_content_type IS NULL OR receipt_image_enc IS NOT NULL),
     -- A decided claim always names its reviewer; a pending or expired one never does.
     CHECK ((status IN ('confirmed', 'rejected')) = (reviewed_at IS NOT NULL)),
     CHECK ((status = 'rejected') = (rejection_reason IS NOT NULL))
@@ -543,9 +550,10 @@ CREATE INDEX deposit_transfers_review ON deposit_transfers (tenant_id, status, s
 
 -- Wallet adapter bookkeeping, tenant-owned like everything else.
 CREATE TABLE wallet_events (
-    id text PRIMARY KEY,
+    id text NOT NULL,
     payload_hash bytea NOT NULL,
-    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants
+    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
+    PRIMARY KEY (tenant_id, id)
 );
 CREATE INDEX wallet_events_by_tenant ON wallet_events (tenant_id);
 

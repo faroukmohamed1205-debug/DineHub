@@ -7,6 +7,7 @@ import httpx
 from .core import log, publish
 from .models import WalletEvent
 from .payments import apply_event, queue_wallet
+from .receipt_retention import purge_receipts
 from .reservations import changed_reservations, expire, reservation
 
 
@@ -86,12 +87,17 @@ async def tenant_sweep(app, repo, redis, last_release):
             SELECT DISTINCT t.branch_id FROM orders o
             JOIN reservations r ON r.tenant_id=o.tenant_id AND r.id=o.reservation_id
             JOIN tables t ON t.tenant_id=r.tenant_id AND t.id=r.table_id
-            WHERE o.status='placed' AND o.release_at > $1 AND o.release_at <= $2
-            """, last_release or current, current,
+            WHERE o.status IN ('placed','preparing','ready')
+              AND o.release_at > COALESCE($1::timestamptz, '-infinity'::timestamptz)
+              AND o.release_at <= $2
+            """, last_release, current,
         )
     await changed_reservations(redis, expired)
-    await publish(redis, [f"branch.{row['branch_id']}.kitchen" for row in released])
-    return current
+    # On startup or reactivation there is no checkpoint. Rescan due tickets
+    # that are still visible in the kitchen. Never advance past a failed batch.
+    if await publish(redis, [f"branch.{row['branch_id']}.kitchen" for row in released]):
+        return current
+    return last_release
 
 
 async def background(app):
@@ -99,21 +105,23 @@ async def background(app):
     base = os.getenv("WALLET_ADAPTER_URL", "").rstrip("/")
     token = os.getenv("WALLET_ADAPTER_TOKEN")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    last_release = None
+    retention_days = getattr(app.state, "receipt_retention_days", None)
+    last_release = {}
     async with httpx.AsyncClient(headers=headers, timeout=4) as client:
         while True:
             try:
-                # Every tenant is swept inside its own scoped repository, so the
-                # expiry writes, the wallet queue and the decrypted reads all run
-                # under that tenant's row level policy.
-                stamp = None
-                for tenant in await app.state.tenants.active():
-                    repo = app.state.repo_for(tenant)
-                    stamp = await tenant_sweep(app, repo, redis, last_release) or stamp
-                    if base:
-                        await wallet_work(app, client, base, repo)
-                if stamp is not None:
-                    last_release = stamp
+                active = await app.state.tenants.active()
+                last_release = {tenant.id: last_release.get(tenant.id) for tenant in active}
+                for tenant in active:
+                    try:
+                        repo = app.state.repo_for(tenant)
+                        last_release[tenant.id] = await tenant_sweep(app, repo, redis, last_release[tenant.id])
+                        if retention_days is not None:
+                            await purge_receipts(repo, retention_days)
+                        if base:
+                            await wallet_work(app, client, base, repo)
+                    except Exception:
+                        log.exception("Background job failed for tenant %s", tenant.slug)
             except Exception:
                 log.exception("Background job iteration failed")
             await asyncio.sleep(2)

@@ -13,7 +13,6 @@ Whether the route is registered is proved by calling it, never by reading
 that carries no path of its own, so the routes inside it are invisible there even
 when the app serves them.
 """
-import importlib
 import os
 from uuid import UUID
 
@@ -74,23 +73,30 @@ async def test_the_demo_route_does_not_exist_without_dev_auth(plain):
 
 @pytest_asyncio.fixture
 async def demo():
-    """The app as DEV_AUTH=1 builds it, with a fresh module so the route registers."""
-    previous = os.environ.get("DEV_AUTH")
-    os.environ["DEV_AUTH"] = "1"
-    try:
-        import backend.main as main
+    """The app as ``DEV_AUTH=1`` builds it, from the factory rather than a reload.
 
-        module = importlib.reload(main)
-        async with module.app.router.lifespan_context(module.app):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=module.app), base_url="http://test",
-            ) as http:
-                yield module.app, http
-    finally:
-        if previous is None:
-            os.environ.pop("DEV_AUTH", None)
-        else:
-            os.environ["DEV_AUTH"] = previous
+    A module reload would rebind ``backend.main.app`` to this second app; when
+    the fixture closed its lifespan it closed that app's pool, and every later
+    test that reached the app through the module failed with "pool is closed".
+    The factory leaves the shipped module-level ``app`` untouched.
+    """
+    from backend.main import create_app
+
+    application = create_app(dev_auth=True)
+    async with application.router.lifespan_context(application):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=application), base_url="http://test",
+        ) as http:
+            yield application, http
+
+
+async def test_building_the_demo_app_leaves_the_shipped_app_alone(demo):
+    """The regression guard for the reload: after the demo app is built,
+    ``backend.main.app`` is still the app every other test file uses."""
+    import backend.main as main
+
+    assert main.app is app
+    assert main.app is not demo[0]
 
 
 async def test_the_demo_button_mints_a_customer_session(demo):

@@ -26,6 +26,7 @@ STATUS = {
     "UNAUTHENTICATED": 401, "FORBIDDEN": 403, "NOT_FOUND": 404,
     "METHOD_NOT_ALLOWED": 405, "PAYLOAD_TOO_LARGE": 413,
     "UNSUPPORTED_MEDIA_TYPE": 415, "RATE_LIMITED": 429,
+    "OUTSIDE_SERVICE_HOURS": 409, "TABLE_OCCUPIED": 409, "EXTENSION_CONFLICT": 409,
     "INTERNAL_ERROR": 500, "SERVICE_UNAVAILABLE": 503,
 }
 
@@ -95,8 +96,9 @@ class ContractRoute(APIRoute):
             allowed_query = {
                 "restaurants": {"limit", "cursor"},
                 "branches": {"limit", "cursor"},
+                "branch_tables": {"limit", "cursor"},
                 "menu": {"limit", "cursor"},
-                "availability": {"limit", "cursor", "startAt", "endAt", "partySize", "mood"},
+                "availability": {"limit", "cursor", "startAt", "endAt", "partySize", "mood", "nowOnly"},
                 "reservations": {"limit", "cursor", "status"},
                 "reservation_orders": {"limit", "cursor"},
                 "kitchen": {"limit", "cursor"},
@@ -145,13 +147,14 @@ def reject_constant(value):
 # working; new clients carry a 15 minute JWT instead. The join is tenant-scoped
 # like every other tenant-owned read.
 SESSION_SQL = """
-SELECT s.id, s.customer_phone AS phone, s.staff_id, s.platform_admin_id, s.tenant_id,
+SELECT s.id, decrypt_pii(c.phone_enc) AS phone, s.customer_id, s.staff_id, s.platform_admin_id, s.tenant_id,
        s.expires_at, st.branch_id,
        CASE WHEN s.platform_admin_id IS NOT NULL THEN 'platform_admin'::text
             ELSE st.role::text END AS role,
        (s.platform_admin_id IS NOT NULL) AS platform,
        COALESCE(s.staff_id, s.platform_admin_id) AS actor_id
 FROM sessions s LEFT JOIN staff st ON st.tenant_id = s.tenant_id AND st.id = s.staff_id
+LEFT JOIN customers c ON c.tenant_id = s.tenant_id AND c.id = s.customer_id
 WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()
 AND (s.staff_id IS NULL OR st.enabled)
 """
@@ -239,9 +242,14 @@ async def keyed(db, request, principal, resource, body):
     except ValueError:
         invalid("Idempotency-Key must be a UUID.")
     digest = fingerprint(scope(principal), request.url.path, body)
-    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 9))", f"{resource}:{key}")
+    await db.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || current_tenant()::text || ':' || $2::uuid::text, 9))",
+        resource, key,
+    )
     # Resource is selected by the caller from fixed internal table names.
-    existing = await db.fetchrow(f"SELECT id, request_hash FROM {resource} WHERE idempotency_key=$1", key)
+    existing = await db.fetchrow(
+        f"SELECT id, request_hash FROM {resource} WHERE tenant_id=current_tenant() AND idempotency_key=$1", key,
+    )
     if existing and not secrets.compare_digest(existing["request_hash"], digest):
         raise Problem("IDEMPOTENCY_CONFLICT", "This idempotency key has already been used.")
     return key, digest, existing["id"] if existing else None
@@ -312,12 +320,15 @@ def check_interval(start, end):
 
 
 async def publish(redis, topics):
+    """Report whether Redis accepted every invalidation in this batch."""
     try:
         for topic in sorted(set(topics)):
             message = {"type": "changed", "topic": topic, "occurredAt": now().isoformat()}
             await redis.publish(CHANNEL, json.dumps(message))
     except RedisError:
         log.warning("Unable to publish an invalidation", exc_info=True)
+        return False
+    return True
 
 
 def reservation_topics(row):
