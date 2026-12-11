@@ -20,6 +20,10 @@
 # The manager dashboard adds two read-only rows per watching role: the unqualified
 # snapshot (today) and the snapshot of one day. Neither grants a write, and both
 # start from tenant equality like every other row here.
+#
+# Onboarding adds one anonymous row: spending a one-time activation link. The
+# platform operator's own setup routes live under the /v1/platform/* wildcard
+# above and inherit its `r.sub.platform` condition.
 
 # --- anonymous: the signup-free guest surface ------------------------------
 p, anonymous, /v1/restaurants, read, r.obj.tenantId == r.sub.tenantId
@@ -32,6 +36,7 @@ p, anonymous, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/sessions, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/auth/login, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/auth/refresh, login, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/auth/activation, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/webhooks/wallet, pay, r.obj.tenantId == r.sub.tenantId
 # The local demo's own door: the two demo clients mint a session without an
 # identity provider, so they arrive anonymous. The route exists only while
