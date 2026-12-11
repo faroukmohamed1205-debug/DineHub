@@ -240,9 +240,14 @@ async def keyed(db, request, principal, resource, body):
     except ValueError:
         invalid("Idempotency-Key must be a UUID.")
     digest = fingerprint(scope(principal), request.url.path, body)
-    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 9))", f"{resource}:{key}")
+    await db.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || current_tenant()::text || ':' || $2::uuid::text, 9))",
+        resource, key,
+    )
     # Resource is selected by the caller from fixed internal table names.
-    existing = await db.fetchrow(f"SELECT id, request_hash FROM {resource} WHERE idempotency_key=$1", key)
+    existing = await db.fetchrow(
+        f"SELECT id, request_hash FROM {resource} WHERE tenant_id=current_tenant() AND idempotency_key=$1", key,
+    )
     if existing and not secrets.compare_digest(existing["request_hash"], digest):
         raise Problem("IDEMPOTENCY_CONFLICT", "This idempotency key has already been used.")
     return key, digest, existing["id"] if existing else None

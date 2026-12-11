@@ -265,10 +265,13 @@ async def apply_event(db, event, *, reconciled=False):
     digest = fingerprint(event.model_dump())
     inserted = await db.fetchval(
         """INSERT INTO wallet_events(id,payload_hash) VALUES($1,$2)
-           ON CONFLICT DO NOTHING RETURNING id""", event.eventId, digest,
+           ON CONFLICT (tenant_id,id) DO NOTHING RETURNING id""", event.eventId, digest,
     )
     if not inserted:
-        if await db.fetchval("SELECT payload_hash FROM wallet_events WHERE id=$1", event.eventId) != digest:
+        recorded = await db.fetchval(
+            "SELECT payload_hash FROM wallet_events WHERE tenant_id=current_tenant() AND id=$1", event.eventId,
+        )
+        if recorded != digest:
             mismatch()
         return None
 

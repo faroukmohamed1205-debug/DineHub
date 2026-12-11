@@ -508,7 +508,7 @@ async def no_show(reservationId: UUID, request: Request):
                 await cancel_payments(db, reservationId)
                 await db.execute("UPDATE reservations SET status='cancelled',no_show=true WHERE id=$1", reservationId)
                 row = await reservation(db, reservationId)
-            await db.execute("INSERT INTO reservation_staff_actions VALUES($1,$2,$3)", reservationId, key, digest)
+            await db.execute("INSERT INTO reservation_staff_actions(id,idempotency_key,request_hash) VALUES($1,$2,$3)", reservationId, key, digest)
     redis = request.app.state.redis
     await changed_reservations(redis, [row])
     await publish(redis, [kitchen_topic(row)])
@@ -540,7 +540,7 @@ async def move_party(tableId: UUID, body: TableMove, request: Request):
                     db, body.destinationTableId, row["party_size"], capacities[body.destinationTableId], slot,
                 )
                 await db.execute("UPDATE reservations SET table_id=$2 WHERE id=$1", body.reservationId, body.destinationTableId)
-                await db.execute("INSERT INTO reservation_staff_actions VALUES($1,$2,$3)", body.reservationId, key, digest)
+                await db.execute("INSERT INTO reservation_staff_actions(id,idempotency_key,request_hash) VALUES($1,$2,$3)", body.reservationId, key, digest)
                 row = await reservation(db, body.reservationId)
     except (asyncpg.ExclusionViolationError, asyncpg.UniqueViolationError) as exc:
         if exc.constraint_name not in {"reservations_no_overlap", "reservations_unique_table_slot"}:

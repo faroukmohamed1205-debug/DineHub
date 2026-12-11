@@ -1,5 +1,9 @@
 # Deploy DineHub on one Ubuntu VPS
 
+For releases that include tenant-scoped staff and wallet keys, follow the
+[tenant idempotency upgrade](tenant-idempotency-upgrade.md) before restarting an
+existing deployment.
+
 ## 1. Install Docker
 
 Use a supported Ubuntu VPS. Run these commands as an administrator to install Docker Engine and the Compose plugin from Docker's apt repository.

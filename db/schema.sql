@@ -410,9 +410,10 @@ CREATE TRIGGER reservations_state
 -- replays instead of double-posting.
 CREATE TABLE reservation_staff_actions (
     id uuid NOT NULL,
-    idempotency_key uuid PRIMARY KEY,
+    idempotency_key uuid NOT NULL,
     request_hash bytea NOT NULL CHECK (octet_length(request_hash) = 32),
     tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
+    PRIMARY KEY (tenant_id, idempotency_key),
     FOREIGN KEY (tenant_id, id) REFERENCES reservations (tenant_id, id)
 );
 CREATE INDEX reservation_staff_actions_by_tenant ON reservation_staff_actions (tenant_id);
@@ -542,9 +543,10 @@ CREATE INDEX deposit_transfers_review ON deposit_transfers (tenant_id, status, s
 
 -- Wallet adapter bookkeeping, tenant-owned like everything else.
 CREATE TABLE wallet_events (
-    id text PRIMARY KEY,
+    id text NOT NULL,
     payload_hash bytea NOT NULL,
-    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants
+    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
+    PRIMARY KEY (tenant_id, id)
 );
 CREATE INDEX wallet_events_by_tenant ON wallet_events (tenant_id);
 
