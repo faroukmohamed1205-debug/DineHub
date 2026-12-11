@@ -10,6 +10,10 @@ Branch of record: `release/candidate`. Nothing is merged into `main` without Far
 - `#50` marketplace design document rewritten against the real code: booking already requires a verified phone, the new table is `customer_accounts` (a platform level identity) because a `customers` table already exists per restaurant, the migration plan is additive with a data-preserving rollback, and account deletion is specified.
 - `#51` restaurant onboarding rebuilt on `release/candidate` from a clean base. A real defect was found and fixed on the way: a stray carriage return inside a `--` comment in `db/migrations/restaurant-onboarding.sql` made PostgreSQL parse the rest of the line as SQL, which is what failed the migration step with a syntax error. The Backend tests job now provisions the database roles and applies `db/migrations/*.sql` as the migration login, the way production has it.
 - `#52`, `#53`, `#54` opened against `release/candidate` (run report, versioned migration ledger, CI gate with the Docker demo smoke job plus CodeQL on the shipping branch).
+- The demo smoke test was repaired at `b493838` on `ci/demo-smoke`. Two real defects were read out of the failure comment the job itself posted, not guessed at:
+  - the booking body sent `slot.endAt`, but `BookingSlot` forbids extra fields, so `POST /v1/reservations` answered 400 and the smoke test died at the first booking. The guest picks a start time only; the server decides how long the table is held.
+  - the held reservation's status was asserted as `pending`, a state the Stage 11 machine replaced with `held`.
+- The smoke test now also walks the kitchen status flow on the live stack: the kitchen moves the order `placed -> preparing -> ready`, and after each step the guest reads their own order back and sees the same status. That is the customer view of kitchen status, proven end to end rather than in the unit suite alone.
 
 ## In progress
 
@@ -18,7 +22,7 @@ Branch of record: `release/candidate`. Nothing is merged into `main` without Far
 
 ## Next
 
-1. Get the Docker demo smoke job to actually run and go green on `#54`.
+1. Get the Docker demo smoke job green on `#54`, then it becomes the gate every later feature asserts into.
 2. Read the failing backend test on `#53` and fix the cause.
 3. `#51`: the operator setup screens and the manager activation screen in `web/`, plus the onboarding, permission and end-to-end regression tests.
 4. Marketplace backend with the five cross-tenant isolation tests (needs the `#50` design approved first).
@@ -29,6 +33,12 @@ Branch of record: `release/candidate`. Nothing is merged into `main` without Far
 9. Restaurant and admin screens, reports, end of day, web booking link, notifications.
 10. Backup restore drill, error monitoring, rate limits, security review, dependency fixes, README.
 11. End-to-end tests of the full journey, release prep, and the final `release/candidate` to `main` pull request.
+
+## From the Microsoft review (video-only, no code seen)
+
+Already present in the build: tenant isolation with RLS, server auth with argon2id/JWT/Casbin, the transfer deposit cycle with human review, one account per verified number, the date picker, hours and holidays, the cancellation and deposit policy, notifications, manager reports, the web booking link, and the kitchen screen with the cross-tenant release fix.
+
+New work taken from it, in the order it was listed: kitchen order statuses with a customer view (started, see Done), ratings from a verified visit, variable deposit by party size or bill share, a waitlist, a hall map by table, number and language unification, a notice to the guest after confirmation, and a table suggestion from history.
 
 ## Blocked
 
