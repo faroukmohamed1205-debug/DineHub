@@ -57,78 +57,88 @@ async def lifespan(app):
         await app.state.db.close()
 
 
-app = FastAPI(lifespan=lifespan, redirect_slashes=False, docs_url=None, redoc_url=None, openapi_url=None)
-for router in (
-    reservations.router, orders.router, payments.router, transfers.router, theme.router,
-    auth.router, platform_api.router, websocket.router, dashboard.router,
-):
-    app.include_router(router)
+def create_app(*, dev_auth: bool = False) -> FastAPI:
+    """Build the ASGI application.
 
-# Brand assets live beside the code rather than in either client, so one mark
-# serves the guest app, the staff dashboard and the API alike. They are public:
-# see PUBLIC_PREFIXES in tenancy.py.
-app.mount("/assets", StaticFiles(directory=Path(__file__).with_name("assets")), name="assets")
-
-# Tenant resolution wraps every request; the single ABAC check runs inside it.
-# The last middleware added is the outermost, so Tenant is added after Authorization.
-app.add_middleware(AuthorizationMiddleware)
-app.add_middleware(TenantMiddleware)
-
-
-if os.getenv("DEV_AUTH") == "1":
-    if is_production():
-        raise RuntimeError("DEV_AUTH cannot be enabled in production.")
-
-    from . import demo
-
-    app.include_router(demo.router)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["http://localhost:8000", "http://localhost:3100", "http://localhost:8080"],
-        allow_methods=["GET", "POST", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    ``dev_auth`` registers the local demo login. It is a parameter rather than a
+    module-level environment read so a test can build the demo app beside the
+    shipped one. Reloading this module to flip DEV_AUTH rebinds
+    ``backend.main.app`` to a second app, and closing that app's lifespan left
+    every later test that reached the app through the module holding a closed
+    connection pool.
+    """
+    application = FastAPI(
+        lifespan=lifespan, redirect_slashes=False, docs_url=None, redoc_url=None, openapi_url=None,
     )
+    for router in (
+        reservations.router, orders.router, payments.router, transfers.router, theme.router,
+        auth.router, platform_api.router, websocket.router, dashboard.router,
+    ):
+        application.include_router(router)
+
+    # Brand assets live beside the code rather than in either client, so one mark
+    # serves the guest app, the staff dashboard and the API alike. They are public:
+    # see PUBLIC_PREFIXES in tenancy.py.
+    application.mount("/assets", StaticFiles(directory=Path(__file__).with_name("assets")), name="assets")
+
+    # Tenant resolution wraps every request; the single ABAC check runs inside it.
+    # The last middleware added is the outermost, so Tenant is added after Authorization.
+    application.add_middleware(AuthorizationMiddleware)
+    application.add_middleware(TenantMiddleware)
+
+    if dev_auth:
+        if is_production():
+            raise RuntimeError("DEV_AUTH cannot be enabled in production.")
+
+        from . import demo
+
+        application.include_router(demo.router)
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=["http://localhost:8000", "http://localhost:3100", "http://localhost:8080"],
+            allow_methods=["GET", "POST", "PATCH", "DELETE"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+        )
+
+    @application.get("/health")
+    async def health():
+        try:
+            async with asyncio.timeout(4):
+                await application.state.db.fetchval("SELECT 1")
+                await application.state.redis.ping()
+        except (asyncpg.PostgresError, RedisError, OSError, TimeoutError):
+            return JSONResponse({"status": "unavailable"}, status_code=503)
+        return {"status": "ok"}
+
+    @application.exception_handler(Problem)
+    async def contract_error(request, exc):
+        return error_response(exc, getattr(request.state, "request_id", str(uuid4())))
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        return await contract_error(request, Problem("INVALID_REQUEST", "The request does not match the contract."))
+
+    @application.exception_handler(HTTPException)
+    async def http_error(request, exc):
+        code, message = {
+            404: ("NOT_FOUND", "The resource was not found."),
+            405: ("METHOD_NOT_ALLOWED", "This method is unsupported for the resource."),
+        }.get(exc.status_code, ("INTERNAL_ERROR", "The request could not be completed."))
+        return error_response(Problem(code, message), getattr(request.state, "request_id", str(uuid4())), exc.headers)
+
+    @application.exception_handler(RedisError)
+    @application.exception_handler(asyncpg.PostgresConnectionError)
+    @application.exception_handler(asyncpg.TransactionRollbackError)
+    @application.exception_handler(TimeoutError)
+    async def dependency_error(request, exc):
+        return await contract_error(request, Problem("SERVICE_UNAVAILABLE", "A required service is temporarily unavailable."))
+
+    @application.exception_handler(Exception)
+    async def unexpected_error(request, exc):
+        log.exception("Unhandled request failure", exc_info=exc)
+        return await contract_error(request, Problem("INTERNAL_ERROR", "An unexpected error occurred."))
+
+    return application
 
 
-@app.get("/health")
-async def health():
-    try:
-        async with asyncio.timeout(4):
-            await app.state.db.fetchval("SELECT 1")
-            await app.state.redis.ping()
-    except (asyncpg.PostgresError, RedisError, OSError, TimeoutError):
-        return JSONResponse({"status": "unavailable"}, status_code=503)
-    return {"status": "ok"}
-
-
-@app.exception_handler(Problem)
-async def contract_error(request, exc):
-    return error_response(exc, getattr(request.state, "request_id", str(uuid4())))
-
-
-@app.exception_handler(RequestValidationError)
-async def validation_error(request, exc):
-    return await contract_error(request, Problem("INVALID_REQUEST", "The request does not match the contract."))
-
-
-@app.exception_handler(HTTPException)
-async def http_error(request, exc):
-    code, message = {
-        404: ("NOT_FOUND", "The resource was not found."),
-        405: ("METHOD_NOT_ALLOWED", "This method is unsupported for the resource."),
-    }.get(exc.status_code, ("INTERNAL_ERROR", "The request could not be completed."))
-    return error_response(Problem(code, message), getattr(request.state, "request_id", str(uuid4())), exc.headers)
-
-
-@app.exception_handler(RedisError)
-@app.exception_handler(asyncpg.PostgresConnectionError)
-@app.exception_handler(asyncpg.TransactionRollbackError)
-@app.exception_handler(TimeoutError)
-async def dependency_error(request, exc):
-    return await contract_error(request, Problem("SERVICE_UNAVAILABLE", "A required service is temporarily unavailable."))
-
-
-@app.exception_handler(Exception)
-async def unexpected_error(request, exc):
-    log.exception("Unhandled request failure", exc_info=exc)
-    return await contract_error(request, Problem("INTERNAL_ERROR", "An unexpected error occurred."))
+app = create_app(dev_auth=os.getenv("DEV_AUTH") == "1")
