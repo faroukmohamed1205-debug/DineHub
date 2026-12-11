@@ -134,6 +134,7 @@ export function describe(error: unknown) {
     INVALID_STATE: "الحالة الحالية لا تسمح بتنفيذ الإجراء.",
     INVALID_REQUEST: "تحقق من البيانات المدخلة.",
     HOLD_EXPIRED: "انتهت مهلة الحجز المؤقت.",
+    EXTENSION_CONFLICT: "التمديد يتعارض مع حجز آخر للطاولة.",
     OUTSIDE_SERVICE_HOURS: "مدة الجلسة تقع خارج مواعيد خدمة الفرع.",
     TABLE_OCCUPIED: "الطاولة ما زالت مشغولة. انقل المجموعة الحالية أو حرّر الطاولة بعد مغادرتها.",
     SLOT_UNAVAILABLE: "الطاولة غير متاحة.",

@@ -1,8 +1,5 @@
 # Deploy DineHub on one Ubuntu VPS
 
-For existing databases, apply the [branch service and occupation migration](branch-service-occupancy.md)
-before starting a release that uses it.
-
 ## 1. Install Docker
 
 Use a supported Ubuntu VPS. Run these commands as an administrator to install Docker Engine and the Compose plugin from Docker's apt repository.
@@ -60,6 +57,9 @@ Leave `WALLET_WEBHOOK_SECRET`, `WALLET_ADAPTER_URL` and `WALLET_ADAPTER_TOKEN` e
 Use the same Compose project name for every command. PostgreSQL and Redis listen inside the Compose network. Caddy exposes the web UI at `/`, the API at `/v1/` and readiness at `/health`. Staff WebSockets use `/live` on the same hostname.
 
 Use a dedicated DineHub database with an application-only `public` schema. The setup revokes implicit database and schema privileges from `PUBLIC` on this database. Grant `CONNECT` and the specific privileges needed by any separately managed operator or backup role.
+
+For existing databases, apply the [branch service and occupation migration](branch-service-occupancy.md)
+before starting a release that uses it.
 
 ### New empty database
 

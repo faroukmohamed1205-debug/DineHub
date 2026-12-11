@@ -655,7 +655,7 @@ async def change_sitting(request, reservation_id, minutes=None):
             except (asyncpg.ExclusionViolationError, asyncpg.UniqueViolationError) as exc:
                 if exc.constraint_name not in {"reservations_no_overlap", "reservations_unique_table_slot"}:
                     raise
-                raise Problem("SLOT_UNAVAILABLE", "The extension conflicts with another booking.") from exc
+                raise Problem("EXTENSION_CONFLICT", "The extension conflicts with another booking.") from exc
         await db.execute(
             "INSERT INTO reservation_staff_actions(id,idempotency_key,request_hash) VALUES($1,$2,$3)",
             reservation_id, key, digest,

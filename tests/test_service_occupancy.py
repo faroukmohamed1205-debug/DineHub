@@ -158,7 +158,7 @@ async def test_overrun_extension_move_release_and_balance(client, monkeypatch):
     assert replay.json()["extendedUntil"] == extended.json()["extendedUntil"]
     assert datetime.fromisoformat(extended.json()["extendedUntil"]) == clock + timedelta(minutes=15)
     conflict = await client.post(path + "/extend", headers=auth(manager, uuid4()), json={"minutes": 90})
-    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "SLOT_UNAVAILABLE"
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "EXTENSION_CONFLICT"
     assert (await client.get(path, headers=auth(manager))).json()["extendedUntil"] == extended.json()["extendedUntil"]
 
     clock += timedelta(hours=1, minutes=1)

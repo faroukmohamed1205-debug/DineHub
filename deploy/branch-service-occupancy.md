@@ -34,7 +34,7 @@ scheduled availability.
 The reservation's `slot` records the promised window. An approved extension
 adds a later `extendedUntil` in the schedule without changing the original
 slot. A confirmed booking overlapping the extension remains in place and the
-extension fails with `409 SLOT_UNAVAILABLE`. A seated party occupies the table
+extension fails with `409 EXTENSION_CONFLICT`. A seated party occupies the table
 until moved, released, or settled and completed. The database enforces one
 physical occupant per table. Release leaves the reservation open and its
 orders, payments, and balance attached. Staff can collect the remaining balance
