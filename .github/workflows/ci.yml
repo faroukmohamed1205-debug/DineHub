@@ -61,10 +61,49 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/schema.sql
           psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/seed.sql
+      # A migration is not a schema. It is written to run against a database that
+      # already holds production data, as the migration login, with the tables
+      # owned by `dinehub_migrator` -- that ownership is exactly what production
+      # has, and it is why a migration may lock and alter what the runtime role
+      # may only read and write. Provisioning the roles and the ownership first
+      # means the statements a migration runs here are the statements a real
+      # upgrade runs, not a fresh-database shortcut.
+      - name: Provision database roles
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/postgres-roles.sql
+          psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f db/postgres-access.sql
+      - name: Apply migrations as the migration login
+        run: |
+          set -euo pipefail
+          for migration in db/migrations/*.sql; do
+            echo "::group::applying $migration"
+            psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub \
+              -c "SET ROLE dinehub_migration" -f "$migration"
+            echo "::endgroup::"
+          done
+      # `set -o pipefail` is what makes a failing pytest fail this step: without
+      # it the exit status of `tee` is the step's status, so a red suite still
+      # reported green. `-ra` prints the skip reasons so they can never hide.
       - name: Run backend tests
         env:
           DINEHUB_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: python -m pytest tests -q
+        run: |
+          set -o pipefail
+          python -m pytest tests -q -ra | tee pytest-report.txt
+      - name: Fail if any test was skipped
+        if: always()
+        run: |
+          if grep -q "^SKIPPED" pytest-report.txt; then
+            echo "::error::A test skipped in CI. Every check has to really run here."
+            grep "^SKIPPED" pytest-report.txt
+            exit 1
+          fi
+      - name: Upload the pytest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report
+          path: pytest-report.txt
 
   mobile:
     name: Mobile app checks
@@ -122,11 +161,21 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Build staff web image
+      - name: Build staff web demo image
         uses: docker/build-push-action@v6
         with:
           context: ./web
           file: ./web/Demo.Dockerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # The production staff web image is not the demo image: it is a standalone
+      # Next build served by node, and until now nothing built it before deploy.
+      - name: Build production staff web image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./web
+          file: ./deploy/Web.Dockerfile
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
