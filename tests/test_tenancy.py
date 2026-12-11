@@ -1,4 +1,3 @@
-import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -337,8 +336,8 @@ async def test_customer_phone_is_encrypted_at_rest(client, monkeypatch):
         row = await db.fetchrow(
             """SELECT encode(phone_enc,'escape') AS raw, decrypt_pii(phone_enc) AS plain,
                       name_enc, email_enc FROM customers
-               WHERE phone_hash=$1""",
-            hashlib.sha256(phone.encode()).digest(),
+               WHERE tenant_id=$2 AND phone_hash=phone_lookup($1, $2)""",
+            phone, UUID(NILE),
         )
     assert row is not None, "the guest session should have stored a customer"
     assert row["plain"] == phone

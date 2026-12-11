@@ -183,21 +183,6 @@ CREATE TABLE platform_admins (
     created_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
 
-CREATE TABLE sessions (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
-    token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
-    customer_phone phone_e164,
-    staff_id uuid,
-    platform_admin_id uuid REFERENCES platform_admins,
-    expires_at timestamptz NOT NULL,
-    revoked_at timestamptz,
-    UNIQUE (tenant_id, id),
-    FOREIGN KEY (tenant_id, staff_id) REFERENCES staff (tenant_id, id),
-    CHECK (num_nonnulls(customer_phone, staff_id, platform_admin_id) = 1)
-);
-CREATE INDEX sessions_by_tenant ON sessions (tenant_id);
-
 -- Rotating refresh tokens: a token is single use, its replacement is recorded and
 -- replaying a rotated token revokes the whole family.
 CREATE TABLE refresh_tokens (
@@ -240,6 +225,28 @@ CREATE FUNCTION decrypt_pii(ciphertext bytea) RETURNS text LANGUAGE sql STABLE A
     SELECT CASE WHEN ciphertext IS NULL THEN NULL
                 ELSE pgp_sym_decrypt(ciphertext, current_setting('app.pii_key')) END
 $$;
+
+-- Tenant-scoped keyed phone lookup. The key is provided by the caller's transaction.
+CREATE FUNCTION phone_lookup(phone text, tenant uuid) RETURNS bytea LANGUAGE sql STABLE AS $$
+    SELECT hmac('dinehub-phone-v1:' || tenant::text || ':' || phone,
+                current_setting('app.pii_key'), 'sha256')
+$$;
+
+CREATE TABLE sessions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
+    token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
+    customer_id uuid,
+    staff_id uuid,
+    platform_admin_id uuid REFERENCES platform_admins,
+    expires_at timestamptz NOT NULL,
+    revoked_at timestamptz,
+    UNIQUE (tenant_id, id),
+    FOREIGN KEY (tenant_id, customer_id) REFERENCES customers (tenant_id, id),
+    FOREIGN KEY (tenant_id, staff_id) REFERENCES staff (tenant_id, id),
+    CONSTRAINT sessions_one_principal CHECK (num_nonnulls(customer_id, staff_id, platform_admin_id) = 1)
+);
+CREATE INDEX sessions_by_tenant ON sessions (tenant_id);
 
 -- A reservation's `slot` length is a house rule, not a customer choice: Stage 11
 -- removes the sitting-duration field from the booking form and the API fills the
@@ -506,10 +513,10 @@ CREATE TABLE deposit_transfers (
     account_number text,
     instapay_address text,
     amount_piastres piastres NOT NULL CHECK (amount_piastres > 0),
-    transfer_reference text NOT NULL CHECK (length(btrim(transfer_reference)) BETWEEN 4 AND 64),
-    -- Either a link to a receipt the guest already hosts, or the image itself.
-    receipt_image_url text CHECK (receipt_image_url IS NULL OR receipt_image_url ~ '^(https?://|/)'),
-    receipt_image bytea CHECK (receipt_image IS NULL OR octet_length(receipt_image) BETWEEN 1 AND 2097152),
+    transfer_reference_enc bytea NOT NULL,
+    receipt_url_enc bytea,
+    receipt_image_enc bytea,
+    receipt_closed_at timestamptz,
     receipt_content_type text CHECK (receipt_content_type IS NULL
         OR receipt_content_type IN ('image/png', 'image/jpeg', 'image/webp')),
     status transfer_status NOT NULL DEFAULT 'awaiting_review',
@@ -522,8 +529,10 @@ CREATE TABLE deposit_transfers (
     FOREIGN KEY (tenant_id, reservation_id) REFERENCES reservations (tenant_id, id),
     FOREIGN KEY (tenant_id, payment_id) REFERENCES payments (tenant_id, id),
     FOREIGN KEY (tenant_id, reviewed_by) REFERENCES staff (tenant_id, id),
-    CHECK (receipt_image_url IS NOT NULL OR receipt_image IS NOT NULL),
-    CHECK (receipt_content_type IS NULL OR receipt_image IS NOT NULL),
+    CONSTRAINT review_requires_receipt CHECK (
+        status <> 'awaiting_review' OR receipt_url_enc IS NOT NULL OR receipt_image_enc IS NOT NULL
+    ),
+    CONSTRAINT receipt_type_requires_image CHECK (receipt_content_type IS NULL OR receipt_image_enc IS NOT NULL),
     -- A decided claim always names its reviewer; a pending or expired one never does.
     CHECK ((status IN ('confirmed', 'rejected')) = (reviewed_at IS NOT NULL)),
     CHECK ((status = 'rejected') = (rejection_reason IS NOT NULL))

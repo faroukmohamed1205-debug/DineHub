@@ -7,6 +7,7 @@ import httpx
 from .core import log, publish
 from .models import WalletEvent
 from .payments import apply_event, queue_wallet
+from .receipt_retention import purge_receipts
 from .reservations import changed_reservations, expire, reservation
 
 
@@ -104,6 +105,7 @@ async def background(app):
     base = os.getenv("WALLET_ADAPTER_URL", "").rstrip("/")
     token = os.getenv("WALLET_ADAPTER_TOKEN")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
+    retention_days = getattr(app.state, "receipt_retention_days", None)
     last_release = {}
     async with httpx.AsyncClient(headers=headers, timeout=4) as client:
         while True:
@@ -114,6 +116,8 @@ async def background(app):
                     try:
                         repo = app.state.repo_for(tenant)
                         last_release[tenant.id] = await tenant_sweep(app, repo, redis, last_release[tenant.id])
+                        if retention_days is not None:
+                            await purge_receipts(repo, retention_days)
                         if base:
                             await wallet_work(app, client, base, repo)
                     except Exception:

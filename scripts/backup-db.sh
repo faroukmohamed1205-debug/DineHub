@@ -9,10 +9,10 @@
 #   BACKUP_DIR      optional, default /var/backups/dinehub
 #   RETENTION_DAYS  optional, default 14; older dumps are deleted
 #
-# The dump is plain SQL, compressed. Keep the key material (JWT_SECRET,
-# PII_KEY) with the backups: without PII_KEY the encrypted customer columns in
-# the dump cannot be read back.
+# The dump is sensitive even with encrypted phones and receipts. Back up PII_KEY
+# separately in a secret store and protect pre-migration dumps as plaintext PII.
 set -euo pipefail
+umask 077
 
 : "${DATABASE_URL:?set DATABASE_URL to the database you want to back up}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/dinehub}"
@@ -23,7 +23,7 @@ FILE="${BACKUP_DIR}/dinehub-${STAMP}.sql.gz"
 mkdir -p "$BACKUP_DIR"
 
 echo "Dumping to ${FILE}"
-pg_dump --no-owner --no-privileges "$DATABASE_URL" | gzip -9 > "$FILE"
+pg_dump --no-owner "$DATABASE_URL" | gzip -9 > "$FILE"
 
 gzip -t "$FILE"
 echo "Verified $(du -h "$FILE" | cut -f1) dump"

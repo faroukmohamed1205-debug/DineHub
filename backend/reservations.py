@@ -40,8 +40,9 @@ SELECT r.id, t.branch_id, r.table_id, r.customer_id,
             THEN 'expired' ELSE r.status::text END AS status,
        r.deposit_piastres, r.expires_at, r.transfer_expires_at, r.created_at, r.no_show,
        d.id AS transfer_id, d.status::text AS transfer_status, d.method::text AS transfer_method,
-       d.transfer_reference, d.rejection_reason, d.receipt_image_url,
-       (d.receipt_image IS NOT NULL) AS transfer_has_receipt_image
+       decrypt_pii(d.transfer_reference_enc) AS transfer_reference, d.rejection_reason,
+       decrypt_pii(d.receipt_url_enc) AS receipt_image_url,
+       (d.receipt_image_enc IS NOT NULL) AS transfer_has_receipt_image
 FROM reservations r
 JOIN tables t ON t.tenant_id = r.tenant_id AND t.id = r.table_id
 LEFT JOIN customers c ON c.tenant_id = r.tenant_id AND c.id = r.customer_id
@@ -100,7 +101,8 @@ async def reservation(db, reservation_id, lock=False):
 
 def reservation_access(principal, row):
     if principal["phone"]:
-        if principal["phone"] != row["customer_phone"]:
+        customer_id = principal.get("customer_id")
+        if (customer_id != row["customer_id"] if customer_id else principal["phone"] != row["customer_phone"]):
             missing()
     else:
         if principal["branch_id"] != row["branch_id"]:
@@ -160,7 +162,7 @@ async def retire_expired(db, ids):
         # An expired reservation releases the table, so any claim still waiting for a
         # receptionist can never be confirmed afterwards.
         await db.execute(
-            "UPDATE deposit_transfers SET status='expired' WHERE reservation_id=$1 AND status='awaiting_review'",
+            "UPDATE deposit_transfers SET status='expired', receipt_closed_at=clock_timestamp() WHERE reservation_id=$1 AND status='awaiting_review'",
             reservation_id,
         )
         await cancel_payments(db, reservation_id)
@@ -183,7 +185,7 @@ async def create_session(body: SessionProof, request: Request):
 
 
 async def issue_session(request, claims, branch_id):
-    phone = staff_id = None
+    customer_id = staff_id = None
     repo = request.state.repo
     async with repo.scoped() as db:
         if branch_id is None:
@@ -192,7 +194,7 @@ async def issue_session(request, claims, branch_id):
                 unauthorized()
             if not isinstance(phone, str) or not PHONE.fullmatch(phone):
                 unauthorized()
-            await customers.ensure(db, phone)
+            customer_id = await customers.ensure(db, phone)
             principal = {"type": "customer", "phone": phone}
         else:
             if claims.get("kind") != "staff":
@@ -208,9 +210,9 @@ async def issue_session(request, claims, branch_id):
         token = secrets.token_urlsafe(32)
         expires = await db.fetchval(
             """
-            INSERT INTO sessions(token_hash,customer_phone,staff_id,expires_at)
+            INSERT INTO sessions(token_hash,customer_id,staff_id,expires_at)
             VALUES($1,$2,$3,clock_timestamp()+interval '8 hours') RETURNING expires_at
-            """, token_hash(token), phone, staff_id,
+            """, token_hash(token), customer_id, staff_id,
         )
     return {"sessionToken": token, "expiresAt": expires, "principal": principal}
 
@@ -346,7 +348,9 @@ async def book(body: Booking, request: Request, response: Response):
 async def reservations(request: Request, status: ReservationStatus | None = None):
     async with request.state.repo.scoped() as db:
         principal = await actor(request, db)
-        if principal["phone"]:
+        if principal.get("customer_id"):
+            clause, owner = "customer_id=$1", principal["customer_id"]
+        elif principal["phone"]:
             clause, owner = "customer_phone=$1", principal["phone"]
         else:
             require_reception(principal)
@@ -398,7 +402,7 @@ async def update_reservation(reservationId: UUID, body: ReservationUpdate, reque
                     raise Problem("INVALID_STATE", "An order has already progressed to the kitchen.")
                 await db.execute("UPDATE orders SET status='cancelled' WHERE reservation_id=$1 AND status='placed'", reservationId)
                 await db.execute(
-                    "UPDATE deposit_transfers SET status='expired' WHERE reservation_id=$1 AND status='awaiting_review'",
+                    "UPDATE deposit_transfers SET status='expired', receipt_closed_at=clock_timestamp() WHERE reservation_id=$1 AND status='awaiting_review'",
                     reservationId,
                 )
                 await cancel_payments(db, reservationId)
