@@ -89,7 +89,7 @@ route keeps its current shape and its current tenant scope.
 ## 6. Isolation and who may see what
 
 - Directory: anonymous read, published and active tenants only. Suspended
-t tenants never appear; the existing `active_tenant_directory` view already
+  tenants never appear; the existing `active_tenant_directory` view already
   knows how to exclude them.
 - Restaurant staff: unchanged. Their own restaurant only, by policy and by RLS.
 - Customer: their own rows only, by a customer predicate in the policy plus RLS.
