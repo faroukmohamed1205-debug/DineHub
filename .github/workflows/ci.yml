@@ -9,6 +9,13 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# `pull-requests: write` is only used to post the failing test names as a
+# comment, so a red job is readable without downloading an artifact. Nothing
+# else here writes to the repository.
+permissions:
+  contents: read
+  pull-requests: write
+
 env:
   PYTHON_VERSION: "3.12"
   NODE_VERSION: "20"
@@ -78,6 +85,27 @@ jobs:
             grep "^SKIPPED" pytest-report.txt
             exit 1
           fi
+      # A red job has to be readable without downloading an artifact, and the
+      # useful part is the failing test names and the assertion that failed.
+      # Only test output is quoted; the report never contains a secret.
+      - name: Publish what failed
+        if: failure()
+        run: |
+          grep -E '^(FAILED|ERROR)' pytest-report.txt | head -n 40 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            {
+              echo "### Backend tests failed"
+              echo
+              echo '```'
+              grep -E '^(FAILED|ERROR)' pytest-report.txt | head -n 40 || echo 'No FAILED line in the report; open the pytest-report artifact.'
+              echo '```'
+            } > backend-failure.md
+            gh pr comment "${{ github.event.pull_request.number }}" --body-file backend-failure.md || true
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Upload the pytest report
         if: always()
         uses: actions/upload-artifact@v4
