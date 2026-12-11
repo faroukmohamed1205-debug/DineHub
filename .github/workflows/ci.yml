@@ -47,6 +47,9 @@ jobs:
       PGPASSWORD: dinehub
       PGDATABASE: dinehub
       REDIS_URL: redis://127.0.0.1:6379/0
+      # On a laptop a missing Docker or a missing database may skip a check. In CI
+      # nothing may skip: the same condition must fail the job instead.
+      DINEHUB_REQUIRE_ALL_TESTS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -64,7 +67,21 @@ jobs:
       - name: Run backend tests
         env:
           DINEHUB_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: python -m pytest tests -q
+        run: python -m pytest tests -q -ra | tee pytest-report.txt
+      - name: Fail if any test was skipped
+        if: always()
+        run: |
+          if grep -q "^SKIPPED" pytest-report.txt; then
+            echo "::error::A test skipped in CI. Every check has to really run here."
+            grep "^SKIPPED" pytest-report.txt
+            exit 1
+          fi
+      - name: Upload the pytest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report
+          path: pytest-report.txt
 
   mobile:
     name: Mobile app checks
@@ -122,11 +139,21 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Build staff web image
+      - name: Build staff web demo image
         uses: docker/build-push-action@v6
         with:
           context: ./web
           file: ./web/Demo.Dockerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # The production staff web image is not the demo image: it is a standalone
+      # Next build served by node, and until now nothing built it before deploy.
+      - name: Build production staff web image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./web
+          file: ./deploy/Web.Dockerfile
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
