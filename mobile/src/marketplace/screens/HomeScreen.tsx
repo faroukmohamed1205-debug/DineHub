@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
-import { list, type Branch, type Reservation } from '../../api';
+import { list, type Reservation } from '../../api';
 import { useRead } from '../../hooks';
 import { areaOf, freeTables, lookupBranch, nextSlot, readAvailabilityByBranch, readCatalog } from '../catalog';
 import { useCopy } from '../copy';
@@ -14,7 +14,8 @@ import { pickUpcoming, statusKey, statusTone } from '../reservations';
 
 const NO_RESERVATIONS: Reservation[] = [];
 
-type BookingFacts = { entry?: CatalogEntry; branch?: Branch };
+/** `{ entry?, branch? }` — the shape lookupBranch returns, named once. */
+type BookingFacts = ReturnType<typeof lookupBranch>;
 
 /**
  * Home: the marketplace front door.
