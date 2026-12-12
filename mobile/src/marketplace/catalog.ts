@@ -2,7 +2,6 @@ import {
   availability,
   DEFAULT_SITTING_MINUTES,
   list,
-  request,
   type Branch,
   type MenuItem,
   type Mood,
@@ -73,14 +72,13 @@ export async function readCatalog(signal: AbortSignal): Promise<CatalogEntry[]> 
   return entries;
 }
 
-export const readRestaurant = (restaurantId: string, signal: AbortSignal) =>
-  request<Restaurant>('/v1/restaurants/' + restaurantId, { signal });
-
+/** GET /v1/restaurants/{id}/branches — the only restaurant-scoped route served. */
 export const readBranches = (restaurantId: string, signal: AbortSignal) =>
   list<Branch>('/v1/restaurants/' + restaurantId + '/branches', { signal });
 
+/** GET /v1/branches/{id} */
 export const readBranch = (branchId: string, signal: AbortSignal) =>
-  request<Branch>('/v1/branches/' + branchId, { signal });
+  list<Branch>('/v1/branches/' + branchId, { signal });
 
 export const readMenu = (branchId: string, signal: AbortSignal) =>
   list<MenuItem>('/v1/branches/' + branchId + '/menu', { signal });
