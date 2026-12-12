@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
-import { list, type Reservation } from '../../api';
+import { list, type Branch, type Reservation } from '../../api';
 import { useRead } from '../../hooks';
 import { areaOf, freeTables, lookupBranch, nextSlot, readAvailabilityByBranch, readCatalog } from '../catalog';
 import { useCopy } from '../copy';
@@ -13,6 +13,8 @@ import { RestaurantCard } from '../RestaurantCard';
 import { pickUpcoming, statusKey, statusTone } from '../reservations';
 
 const NO_RESERVATIONS: Reservation[] = [];
+
+type BookingFacts = { entry?: CatalogEntry; branch?: Branch };
 
 /**
  * Home: the marketplace front door.
@@ -45,7 +47,7 @@ export function HomeScreen({ token, nav }: { token?: string; nav: MarketplaceNav
   );
   const reservations = useRead(reservationsLoad, 30000);
   const upcoming = useMemo(() => pickUpcoming(reservations.data ?? NO_RESERVATIONS), [reservations.data]);
-  const facts = useMemo(
+  const facts = useMemo<BookingFacts>(
     () => (upcoming ? lookupBranch(catalog.data ?? [], upcoming.branchId) : {}),
     [upcoming, catalog.data],
   );
