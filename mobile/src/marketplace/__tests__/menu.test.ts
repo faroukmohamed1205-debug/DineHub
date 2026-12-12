@@ -1,4 +1,4 @@
-import { deepEqual, equal, test } from './harness';
+import { assert, deepEqual, equal, test } from './harness';
 import {
   basePriceGroup,
   isBasePriceGroup,
@@ -134,16 +134,12 @@ test('menu: normalization is canonical, so identical picks key the same', () => 
     variantKey('x', { size: ['single'], sauce: ['cardamom', 'milk'] }, '   '),
     'the same picks in another order are the same variant',
   );
-  equal(
-    variantKey('x', { size: ['single'] }, ''),
-    variantKey('x', { size: ['double'] }, ''),
-    false,
+  assert(
+    variantKey('x', { size: ['single'] }, '') !== variantKey('x', { size: ['double'] }, ''),
     'a different size is a different variant',
   );
-  equal(
-    variantKey('x', { size: ['single'] }, ''),
-    variantKey('x', { size: ['single'] }, 'بدون سكر'),
-    false,
+  assert(
+    variantKey('x', { size: ['single'] }, '') !== variantKey('x', { size: ['single'] }, 'بدون سكر'),
     'different notes are different variants',
   );
 });
