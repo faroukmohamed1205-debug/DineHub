@@ -33,6 +33,7 @@ p, anonymous, /v1/branches/:id/menu, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/branches/:id/availability, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/activation, create, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/sessions, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/auth/login, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/auth/refresh, login, r.obj.tenantId == r.sub.tenantId
