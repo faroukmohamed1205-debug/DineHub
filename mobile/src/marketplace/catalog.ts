@@ -115,6 +115,16 @@ export function hoursLabel(interval: DirectoryHours, language: Language): string
 // ---------------------------------------------------------------------------
 
 /**
+ * An area or cuisine as a card carries it.
+ *
+ * A directory listing serves the real Tag, slug included, and the slug is what
+ * the contract filters on. The legacy tenant route publishes no tag at all, so
+ * its label-only entry carries a null slug: it can still be displayed, and it
+ * can never be mistaken for a served tag slug by a filter.
+ */
+export type CardTag = { slug: string | null; ar: string; en: string };
+
+/**
  * What a card needs. A directory listing carries every field; the legacy tenant
  * catalog only carries a name and a branch, and the empty values stay null so
  * the card can omit them instead of inventing a description, a rating or a
@@ -128,9 +138,9 @@ export type RestaurantCardModel = {
   branchId: string;
   name: Bilingual;
   description: Bilingual | null;
-  area: Bilingual | null;
+  area: CardTag | null;
   city: Bilingual | null;
-  cuisine: Bilingual | null;
+  cuisine: CardTag | null;
   priceRange: 1 | 2 | 3 | 4 | null;
   logoUrl: string | null;
   coverUrl: string | null;
@@ -181,7 +191,8 @@ export function cardFromTenant(entry: CatalogEntry): RestaurantCardModel {
     // The tenant route serves one name, not a pair: it is used for both languages.
     name: { ar: entry.restaurant.name, en: entry.restaurant.name },
     description: null,
-    area: area ? { ar: area, en: area } : null,
+    // No served tag on this route, so no slug: label only, never a filter key.
+    area: area ? { slug: null, ar: area, en: area } : null,
     city: null,
     cuisine: null,
     priceRange: null,
