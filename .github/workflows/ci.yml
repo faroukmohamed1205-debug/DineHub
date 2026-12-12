@@ -9,6 +9,13 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# `pull-requests: write` is only used to publish what failed as a comment, so a
+# red job is readable without downloading an artifact. Nothing else here writes
+# to the repository.
+permissions:
+  contents: read
+  pull-requests: write
+
 env:
   PYTHON_VERSION: "3.12"
   NODE_VERSION: "20"
@@ -78,6 +85,26 @@ jobs:
             grep "^SKIPPED" pytest-report.txt
             exit 1
           fi
+      # A red job has to be readable without downloading an artifact, and the
+      # useful part is the failing test names. Only test output is quoted.
+      - name: Publish what failed
+        if: failure()
+        run: |
+          grep -E '^(FAILED|ERROR)' pytest-report.txt | head -n 40 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            {
+              echo "### Backend tests failed"
+              echo
+              echo '```'
+              grep -E '^(FAILED|ERROR)' pytest-report.txt | head -n 40 || echo 'No FAILED line in the report; open the pytest-report artifact.'
+              echo '```'
+            } > backend-failure.md
+            gh pr comment "${{ github.event.pull_request.number }}" --body-file backend-failure.md || true
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Upload the pytest report
         if: always()
         uses: actions/upload-artifact@v4
@@ -167,3 +194,63 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # The operator's target environment is his own laptop running this demo under
+  # Docker. Unit suites and image builds do not prove that journey still works,
+  # so this job boots exactly what `bash scripts/demo.sh` boots, then drives the
+  # live API with `bash scripts/demo-smoke.sh` (dev sign-in for all four roles,
+  # availability, a held reservation, a deposit, a kitchen order). Any new
+  # feature gets its assertion added to demo-smoke.sh so this job keeps covering
+  # the laptop path.
+  demo:
+    name: Docker demo smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boot the demo
+        run: |
+          set -o pipefail
+          bash scripts/demo.sh 2>&1 | tee demo-boot.log
+      - name: Run the smoke test
+        run: |
+          set -o pipefail
+          bash scripts/demo-smoke.sh 2>&1 | tee demo-smoke.log
+      - name: Collect container logs
+        if: always()
+        run: |
+          docker compose --env-file scripts/demo.env -f docker-compose.yml -f docker-compose.demo.yml logs --no-color --tail=300 > demo-containers.log 2>&1 || true
+      # When this job is red the reason has to be readable in the pull request
+      # itself, because the log artifact needs a download. Only the tail of the
+      # demo's own logs is quoted; the demo never handles a secret.
+      - name: Say what failed
+        if: failure()
+        run: |
+          head -c 4000 demo-boot.log > demo-failure.log 2>/dev/null || true
+          printf '\n--- smoke ---\n' >> demo-failure.log
+          head -c 4000 demo-smoke.log >> demo-failure.log 2>/dev/null || true
+          printf '\n--- containers ---\n' >> demo-failure.log
+          tail -n 80 demo-containers.log >> demo-failure.log 2>/dev/null || true
+          echo "::error::The Docker demo did not come up or its smoke test failed."
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            {
+              echo "### Docker demo smoke failed"
+              echo
+              echo '```'
+              cat demo-failure.log
+              echo '```'
+            } > demo-comment.md
+            gh pr comment "${{ github.event.pull_request.number }}" --body-file demo-comment.md || true
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Upload the demo logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-logs
+          path: |
+            demo-boot.log
+            demo-smoke.log
+            demo-containers.log
+            demo-failure.log
