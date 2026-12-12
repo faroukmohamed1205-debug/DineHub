@@ -1,17 +1,18 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Features } from './flags';
 import { enabled, pending } from './flags';
 import { readPreference, writePreference } from '../preferences';
 import { addFavorite, readFavorites, removeFavorite } from './accounts';
 import {
-  favoritesKey,
   LEGACY_KEY,
+  isAccountId,
   parseLegacyFavorites,
   parseStoredFavorites,
   serializeFavorites,
   type LegacyFavorite,
   type StoredFavorite,
 } from './favorites-store';
+import { isGuestKey, keysToClearOnLogout, storageKeyFor } from './favorites-ownership';
 
 export type FavoritesMode = 'server' | 'checking' | 'unavailable' | 'signed-out';
 
@@ -22,7 +23,12 @@ type FavoritesValue = {
   busy: boolean;
   error?: unknown;
   has: (restaurantId: string) => boolean;
-  toggle: (restaurantId: string) => Promise<void>;
+  /**
+   * Save or unsave one restaurant. The slug is what a saved row stores, so a
+   * signed-out customer can keep a device list of their own; an account writes
+   * through the service and needs no slug from the caller.
+   */
+  toggle: (restaurantId: string, slug?: string) => Promise<void>;
   remove: (restaurantId: string) => Promise<void>;
   refresh: () => void;
   /** Old device-local entries, offered for an explicit import or deletion. */
@@ -32,6 +38,8 @@ type FavoritesValue = {
     discard: () => Promise<void>;
   };
 };
+
+const NO_LEGACY: LegacyFavorite[] = [];
 
 const FavoritesContext = createContext<FavoritesValue | undefined>(undefined);
 
@@ -47,14 +55,18 @@ type Props = {
 /**
  * Favorites belong to the signed-in customer, not to the device.
  *
- * The list comes from GET /v1/me/favorites, the cache key carries the account
- * UUID (never a phone number), and signing out or switching account changes the
- * key, so one customer's list can never be shown to another. The old
- * device-global list is read once and only ever surfaced for an explicit
- * decision: import the entries that still exist, or delete them.
+ * The list comes from GET /v1/me/favorites and its cache key carries the account
+ * UUID (never a phone number), so one customer's list can never be shown to
+ * another. A signed-out customer reads and writes a separate guest key that no
+ * account ever reads, and signing out clears the account's cached list, so the
+ * next customer on the device starts empty. The old device-global list is only
+ * ever surfaced to a verified account, and only for an explicit decision: import
+ * the entries that still exist, or delete them — nothing is adopted silently.
  */
 export function FavoritesProvider({ token, accountId, features, children }: Props) {
-  const key = favoritesKey(accountId);
+  const key = storageKeyFor(accountId);
+  const guest = isGuestKey(key);
+  const accountKey = isAccountId(accountId) ? key : null;
   const server = enabled(features, 'favorites');
   const checking = pending(features, 'favorites');
   const [items, setItems] = useState<StoredFavorite[]>([]);
@@ -72,21 +84,26 @@ export function FavoritesProvider({ token, accountId, features, children }: Prop
     return () => { cancelled = true; };
   }, []);
 
+  // Signing out, or a different account on the same device, must not leave the
+  // previous customer's cached list behind for the next one to read.
+  const previousAccount = useRef<string | null>(null);
+  useEffect(() => {
+    const last = previousAccount.current;
+    previousAccount.current = accountId ?? null;
+    for (const stale of keysToClearOnLogout(last)) {
+      if (stale === accountKey) continue;
+      writePreference(stale, '').catch(() => undefined);
+    }
+  }, [accountId, accountKey]);
+
   useEffect(() => {
     let cancelled = false;
     setError(undefined);
-    if (!key) {
-      // No account UUID: there is no safe place to read or write, so show nothing
-      // rather than the previous customer's list.
-      setItems([]);
-      setReady(true);
-      return () => { cancelled = true; };
-    }
     setReady(false);
     readPreference(key)
       .then(raw => { if (!cancelled) setItems(parseStoredFavorites(raw)); })
       .catch(() => {});
-    if (!server || !token) {
+    if (guest || !server || !token) {
       setReady(true);
       return () => { cancelled = true; };
     }
@@ -104,14 +121,24 @@ export function FavoritesProvider({ token, accountId, features, children }: Prop
         setReady(true);
       });
     return () => { cancelled = true; controller.abort(); };
-  }, [key, server, token, version]);
+  }, [key, guest, server, token, version]);
 
   const has = useCallback(
     (restaurantId: string) => items.some(item => item.restaurantId === restaurantId),
     [items],
   );
 
-  const toggle = useCallback(async (restaurantId: string) => {
+  const toggle = useCallback(async (restaurantId: string, slug?: string) => {
+    if (guest) {
+      const saved = items.some(item => item.restaurantId === restaurantId);
+      if (!saved && !slug) return;
+      const next = saved
+        ? items.filter(item => item.restaurantId !== restaurantId)
+        : [...items, { restaurantId, slug: slug === undefined ? '' : slug }];
+      setItems(next);
+      await writePreference(key, serializeFavorites(next)).catch(() => undefined);
+      return;
+    }
     if (!token || !server) return;
     setBusy(true);
     try {
@@ -126,9 +153,15 @@ export function FavoritesProvider({ token, accountId, features, children }: Prop
     } finally {
       setBusy(false);
     }
-  }, [items, server, token]);
+  }, [guest, items, key, server, token]);
 
   const remove = useCallback(async (restaurantId: string) => {
+    if (guest) {
+      const next = items.filter(item => item.restaurantId !== restaurantId);
+      setItems(next);
+      await writePreference(key, serializeFavorites(next)).catch(() => undefined);
+      return;
+    }
     if (!token || !server) return;
     setBusy(true);
     try {
@@ -137,7 +170,7 @@ export function FavoritesProvider({ token, accountId, features, children }: Prop
     } finally {
       setBusy(false);
     }
-  }, [server, token]);
+  }, [guest, items, key, server, token]);
 
   const importAll = useCallback(async (candidates: StoredFavorite[]) => {
     if (!token || !server) return 0;
@@ -165,7 +198,7 @@ export function FavoritesProvider({ token, accountId, features, children }: Prop
 
   const refresh = useCallback(() => setVersion(value => value + 1), []);
 
-  const mode: FavoritesMode = !token || !key
+  const mode: FavoritesMode = guest
     ? 'signed-out'
     : server
       ? 'server'
@@ -183,8 +216,8 @@ export function FavoritesProvider({ token, accountId, features, children }: Prop
     toggle,
     remove,
     refresh,
-    legacy: { items: legacy, importAll, discard },
-  }), [busy, discard, error, has, importAll, items, legacy, mode, ready, refresh, remove, toggle]);
+    legacy: { items: accountKey ? legacy : NO_LEGACY, importAll, discard },
+  }), [accountKey, busy, discard, error, has, importAll, items, legacy, mode, ready, refresh, remove, toggle]);
 
   return <FavoritesContext.Provider value={value}>{children}</FavoritesContext.Provider>;
 }
