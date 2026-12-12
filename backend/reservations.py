@@ -190,10 +190,10 @@ async def changed_reservations(redis, rows):
 @router.post("/sessions", status_code=201)
 async def create_session(body: SessionProof, request: Request):
     claims = await verify_identity(request.app, body.identityToken)
-    return await issue_session(request, claims, body.branchId)
+    return await issue_session(request, claims, body.branchId, identity_verified=True)
 
 
-async def issue_session(request, claims, branch_id):
+async def issue_session(request, claims, branch_id, *, identity_verified=False):
     customer_id = staff_id = None
     repo = request.state.repo
     async with repo.scoped() as db:
@@ -203,7 +203,10 @@ async def issue_session(request, claims, branch_id):
                 unauthorized()
             if not isinstance(phone, str) or not PHONE.fullmatch(phone):
                 unauthorized()
+            from .accounts import enabled, link_verified
             customer_id = await customers.ensure(db, phone)
+            if identity_verified and enabled():
+                await link_verified(db, customer_id, phone)
             principal = {"type": "customer", "phone": phone}
         else:
             if claims.get("kind") != "staff":
@@ -223,6 +226,8 @@ async def issue_session(request, claims, branch_id):
             VALUES($1,$2,$3,clock_timestamp()+interval '8 hours') RETURNING expires_at
             """, token_hash(token), customer_id, staff_id,
         )
+        if customer_id and identity_verified and enabled():
+            await db.execute("UPDATE sessions SET phone_verified_at=now() WHERE token_hash=$1", token_hash(token))
     return {"sessionToken": token, "expiresAt": expires, "principal": principal}
 
 
@@ -326,6 +331,9 @@ async def book(body: Booking, request: Request, response: Response):
                 if body.mood is not None and table["mood"] != body.mood:
                     invalid("The table does not suit the chosen mood.")
                 customer_id = await customers.ensure(db, principal["phone"])
+                if principal.get("customer_id") and customer_id != principal["customer_id"]:
+                    # Erasure may have committed after middleware authentication.
+                    unauthorized()
                 await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", str(customer_id))
                 expired = await expire(db, customer=customer_id, table=body.tableId, slot=slot)
                 reservation_id = uuid4()
@@ -390,9 +398,25 @@ async def get_reservation(reservationId: UUID, request: Request):
         return reservation_json(row)
 
 
+async def cancel_booking(db, reservationId):
+    from .payments import cancel_payments
+
+    if await db.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM orders WHERE reservation_id=$1 AND status IN ('preparing','ready','served'))",
+        reservationId,
+    ):
+        raise Problem("INVALID_STATE", "An order has already progressed to the kitchen.")
+    await db.execute("UPDATE orders SET status='cancelled' WHERE reservation_id=$1 AND status='placed'", reservationId)
+    await db.execute(
+        "UPDATE deposit_transfers SET status='expired', receipt_closed_at=clock_timestamp() WHERE reservation_id=$1 AND status='awaiting_review'",
+        reservationId,
+    )
+    await cancel_payments(db, reservationId)
+
+
 @router.patch("/reservations/{reservationId}")
 async def update_reservation(reservationId: UUID, body: ReservationUpdate, request: Request):
-    from .payments import cancel_payments, refund_credit, settlement
+    from .payments import refund_credit, settlement
 
     unsettled = False
     async with request.state.repo.scoped() as db:
@@ -415,17 +439,7 @@ async def update_reservation(reservationId: UUID, body: ReservationUpdate, reque
             if row["status"] not in allowed[target]:
                 raise Problem("INVALID_STATE", "The reservation cannot transition to that status.")
             if target == "cancelled":
-                if await db.fetchval(
-                    "SELECT EXISTS(SELECT 1 FROM orders WHERE reservation_id=$1 AND status IN ('preparing','ready','served'))",
-                    reservationId,
-                ):
-                    raise Problem("INVALID_STATE", "An order has already progressed to the kitchen.")
-                await db.execute("UPDATE orders SET status='cancelled' WHERE reservation_id=$1 AND status='placed'", reservationId)
-                await db.execute(
-                    "UPDATE deposit_transfers SET status='expired', receipt_closed_at=clock_timestamp() WHERE reservation_id=$1 AND status='awaiting_review'",
-                    reservationId,
-                )
-                await cancel_payments(db, reservationId)
+                await cancel_booking(db, reservationId)
             if target == "completed":
                 outstanding, credit = await settlement(db, reservationId)
                 if outstanding:

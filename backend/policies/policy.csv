@@ -149,3 +149,13 @@ p, customer, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/sessions/current, delete, r.obj.tenantId == r.sub.tenantId
+
+# Verified guest session, account ownership rechecked in transaction.
+p, customer, /v1/me, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me, update, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/bookings, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/orders, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/favorites, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/favorites, create, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/favorites/:id, delete, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/account, delete, r.obj.tenantId == r.sub.tenantId
