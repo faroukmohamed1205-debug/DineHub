@@ -231,8 +231,7 @@ FROM (VALUES
 ON CONFLICT (id) DO NOTHING;
 
 -- Golden Jewel: the tenant the demo opens on. Dark green and gold, Cairo and Inter,
--- one grills house on the Ismailia corniche. Its dishes and prices are the
--- operator's own Golden Jewel menu, in piastres like every other price here.
+-- one grills house on the Ismailia corniche.
 INSERT INTO restaurants (id, tenant_id, name)
 VALUES ('11000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000003', 'Golden Jewel')
 ON CONFLICT (id) DO NOTHING;
@@ -264,110 +263,21 @@ FROM (VALUES
 ) AS fixture(number, capacity, mood)
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO menu_items (id, tenant_id, branch_id, name, description,
-                        tagline_ar, tagline_en, story_ar, story_en,
-                        image_url, mood_tags, price_piastres)
-SELECT ('42000000-0000-4000-8000-' || lpad(number::text, 12, '0'))::uuid,
-       '10000000-0000-4000-8000-000000000003', '22000000-0000-4000-8000-000000000003',
-       name, description, tagline_ar, tagline_en, story_ar, story_en,
-       image_url, moods::table_mood[], price
-FROM (VALUES
-    (1, 'Oriental mixed grill', 'Kofta, shish tawook and kebab over charcoal',
-     'مشاوي مشكلة', 'The mixed grill',
-     'كفتة وشيش طاووق وكباب على الفحم، تُقدَّم مع أرز خلطة وخضار مشوية.',
-     'Kofta, shish tawook and kebab over charcoal with khalta rice and grilled vegetables.',
-     '/menu/golden-jewel-mixed-grill.svg', '{family,friends}', 38000),
-    (2, 'Grilled shish taouk and kofta', 'Chicken skewers and beef kofta with tahina',
-     'شيش طاووق وكفتة', 'Chicken and kofta',
-     'دجاج متبَّل بالزبادي والليمون بجانب كفتة لحم بقري طازجة، مع طحينة.',
-     'Yoghurt-and-lemon chicken beside fresh beef kofta, served with tahina.',
-     '/menu/golden-jewel-taouk-kofta.svg', '{friends,family}', 30500),
-    (3, 'Grilled chicken', 'Half a charcoal chicken with garlic sauce',
-     'فراخ مشوية', 'Off the charcoal',
-     'نصف فرخة متبَّلة تُشوى على الفحم ببطء، مع صوص توم وخبز بلدي.',
-     'Half a chicken marinated and grilled slowly over charcoal, with garlic sauce and baladi bread.',
-     '/menu/golden-jewel-grilled-chicken.svg', '{family,quiet}', 30700),
-    (4, 'Lebanese grill', 'A tray of Lebanese-style grills for sharing',
-     'مشاوي لبناني', 'For the table',
-     'صينية مشاوي لبناني بالكفتة والشيش والكباب، تكفي شخصين.',
-     'A Lebanese grill tray of kofta, shish and kebab, enough for two.',
-     '/menu/golden-jewel-lebanese-grill.svg', '{family,friends}', 46000),
-    (5, 'Grilled beef steak', 'Charcoal steak with pepper sauce',
-     'ستيك مشوي', 'Charcoal steak',
-     'ستيك بقري سميك على الفحم مع صوص فلفل وبطاطس مشوية.',
-     'A thick beef steak over charcoal with pepper sauce and grilled potatoes.',
-     '/menu/golden-jewel-steak.svg', '{friends,window}', 36500),
-    (6, 'Grilled kofta sandwich', 'Kofta in baladi bread with tahina',
-     'ساندوتش كفتة', 'Kofta in bread',
-     'كفتة مشوية داخل خبز بلدي مع طحينة وسلطة وليمون.',
-     'Charcoal kofta in baladi bread with tahina, salad and lemon.',
-     '/menu/golden-jewel-kofta-sandwich.svg', '{friends}', 16500),
-    (7, 'Shish taouk sandwich', 'Chicken skewer in baladi bread',
-     'ساندوتش شيش طاووق', 'Chicken in bread',
-     'شيش طاووق متبَّل داخل خبز بلدي مع صوص توم ومخلل.',
-     'Marinated chicken skewer in baladi bread with garlic sauce and pickles.',
-     '/menu/golden-jewel-taouk-sandwich.svg', '{friends,quiet}', 16500),
-    (8, 'Kobbebah', 'Fried bulgur shells filled with beef',
-     'كبة مقلية', 'Crisp and filled',
-     'أقراص برغل محشوة باللحم المفروم والصنوبر، تُقلى طازجة عند الطلب.',
-     'Bulgur shells filled with minced beef and pine nuts, fried to order.',
-     '/menu/golden-jewel-kobbebah.svg', '{family,friends}', 11000),
-    (9, 'Wine leaves', 'Vine leaves rolled with herbed rice',
-     'ورق عنب', 'Rolled by hand',
-     'ورق عنب يُلف يدوياً حول أرز بالأعشاب وزيت زيتون.',
-     'Vine leaves rolled by hand around herbed rice and olive oil.',
-     '/menu/golden-jewel-wine-leaves.svg', '{quiet,family}', 8000),
-    (10, 'Oriental salad', 'Tomato, cucumber, onion and parsley',
-     'سلطة شرقية', 'Cut fresh',
-     'طماطم وخيار وبصل وبقدونس مقطعة باليد مع زيت وليمون.',
-     'Hand-cut tomato, cucumber, onion and parsley with oil and lemon.',
-     '/menu/golden-jewel-oriental-salad.svg', '{quiet,window,study}', 3000),
-    (11, 'Tahina', 'Sesame dip with lemon and parsley',
-     'طحينة', 'Sesame and lemon',
-     'طحينة مخفوقة بالليمون والبقدونس، تُقدَّم مع الخبز.',
-     'Sesame paste whipped with lemon and parsley, served with bread.',
-     '/menu/golden-jewel-tahina.svg', '{quiet,study}', 3000),
-    (12, 'Babaganoush', 'Smoked aubergine with tahina',
-     'بابا غنوج', 'Smoke and sesame',
-     'باذنجان مشوي على الفحم مخلوط بالطحينة والليمون.',
-     'Charcoal-roasted aubergine folded into tahina and lemon.',
-     '/menu/golden-jewel-babaganoush.svg', '{friends,window}', 3000),
-    (13, 'Hommos with tahina', 'Chickpea dip with cumin',
-     'حمص بالطحينة', 'Creamy chickpeas',
-     'حمص مخفوق بالطحينة والكمون وزيت زيتون.',
-     'Chickpeas whipped with tahina, cumin and olive oil.',
-     '/menu/golden-jewel-hommos.svg', '{quiet,study}', 3000),
-    (14, 'Khalta rice', 'Rice with vermicelli and toasted nuts',
-     'أرز خلطة', 'The house rice',
-     'أرز بالشعرية والمكسرات المحمصة، يُقدَّم مع المشاوي.',
-     'Rice with vermicelli and toasted nuts, served beside the grills.',
-     '/menu/golden-jewel-khalta-rice.svg', '{family,quiet}', 6500),
-    (15, 'Mixed sautéed vegetables', 'Seasonal vegetables in olive oil',
-     'خضار سوتيه', 'Light and green',
-     'خضار الموسم سوتيه في زيت زيتون مع ثوم وليمون.',
-     'Seasonal vegetables sautéed in olive oil with garlic and lemon.',
-     '/menu/golden-jewel-sauteed-vegetables.svg', '{quiet,study,window}', 5000),
-    (16, 'Om Ali', 'Warm pastry pudding with milk and nuts',
-     'أم علي', 'The warm ending',
-     'عجين مقرمش باللبن والمكسرات، يُخبز ويُقدَّم ساخناً.',
-     'Crisp pastry baked in milk with nuts, served warm.',
-     '/menu/golden-jewel-om-ali.svg', '{family,friends}', 8500),
-    (17, 'Cheesecake', 'Baked cheesecake with berry sauce',
-     'تشيز كيك', 'Baked and cold',
-     'تشيز كيك مخبوز مع صوص التوت الطازج.',
-     'Baked cheesecake with fresh berry sauce.',
-     '/menu/golden-jewel-cheesecake.svg', '{quiet,window}', 11000),
-    (18, 'Fresh mango juice', 'Pressed mango with no added sugar',
-     'عصير مانجو', 'Pressed to order',
-     'مانجو طازجة تُعصر عند الطلب بدون سكر مضاف.',
-     'Fresh mango pressed to order, with no added sugar.',
-     '/menu/golden-jewel-mango-juice.svg', '{friends,window}', 8000),
-    (19, 'Mint', 'Black tea with fresh mint',
-     'شاي بالنعناع', 'Always a good idea',
-     'شاي أسود قوي مع نعناع طازج في كوب صغير.',
-     'Strong black tea with fresh mint in a small glass.',
-     '/menu/golden-jewel-mint.svg', '{quiet,study,window}', 2500)
-) AS fixture(number, name, description, tagline_ar, tagline_en, story_ar, story_en, image_url, moods, price)
-ON CONFLICT (id) DO NOTHING;
+-- Golden Jewel's menu is the operator's own transcription of the hotel's 21-page
+-- menu: 139 dishes and drinks in 17 categories, each with its Arabic and English
+-- name and description, the choice groups the kitchen actually offers (how a fish
+-- is cooked, which sauce, which size) and the second price some drinks carry.
+--
+-- The rows live in db/seed/ because a catalogue that long drowns the rest of the
+-- demo data. `\ir` is psql's include relative to this script, so the seed still
+-- loads from any working directory, and db/seed is copied beside it in the
+-- Postgres image for the Docker demo (see backend/Postgres.Dockerfile).
+--
+-- The import upserts on the item id rather than DO NOTHING: a laptop that already
+-- holds the 19-dish sample is corrected in place instead of keeping the sample
+-- rows next to the full catalogue.
+\ir seed/golden-jewel-menu-categories.sql
+\ir seed/golden-jewel-menu-1.sql
+\ir seed/golden-jewel-menu-2.sql
 
 COMMIT;
