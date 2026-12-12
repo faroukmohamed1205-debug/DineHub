@@ -7,6 +7,7 @@ import { useCopy } from '../copy';
 import { MBadge, MButton, MCard, MEmpty, MError, MLoading, MOffline, MRow, T } from '../kit';
 import type { MarketplaceNav } from '../nav';
 import { useMarketplace } from '../provider';
+import { OrderableMenu } from './OrderableMenu';
 
 const NO_ITEMS: MenuItem[] = [];
 
@@ -14,24 +15,50 @@ const NO_ITEMS: MenuItem[] = [];
  * A branch menu, read from the served menu route.
  *
  * Prices are printed from pricePiastres with the existing money() helper, so the
- * amount is exactly what the API returned. Ordering is not started here: the
- * pre-order flow already lives on the Booking screen, so this screen says where
- * it happens instead of pretending to take an order.
+ * amount is exactly what the API returned.
+ *
+ * When the branch came from the public directory it also carries its tenant
+ * slug, and then ordering is handed to OrderableMenu: the choice groups, the
+ * variant cart and the send action all address /r/{slug}/v1/... with the
+ * customer's own session. Without a slug the screen keeps printing the catalog
+ * menu and says where ordering happens, because the tenant routes cannot be
+ * called without knowing the restaurant — and a slug is never guessed from an id.
  */
 export function MenuScreen({
   branchId,
   branchName,
+  slug,
+  token,
   nav,
 }: {
   branchId: string;
   branchName: string;
+  slug?: string;
+  token?: string;
   nav: MarketplaceNav;
 }) {
   const { app } = useMarketplace();
   const { t, language } = useCopy();
-  const load = useCallback((signal: AbortSignal) => readMenu(branchId, signal), [branchId]);
+  const load = useCallback(
+    (signal: AbortSignal) => (slug ? Promise.resolve(NO_ITEMS) : readMenu(branchId, signal)),
+    [branchId, slug],
+  );
   const menu = useRead(load, 60000);
   const items = menu.data ?? NO_ITEMS;
+
+  if (slug) {
+    return (
+      <View style={{ gap: app.spacing.md }}>
+        <OrderableMenu
+          slug={slug}
+          branchId={branchId}
+          branchName={branchName}
+          token={token}
+          onTrack={orderId => nav.openOrder?.({ slug, orderId })}
+        />
+      </View>
+    );
+  }
 
   return (
     <View style={{ gap: app.spacing.md }}>
