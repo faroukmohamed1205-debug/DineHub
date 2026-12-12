@@ -57,7 +57,7 @@ PUBLIC = """
     WHERE t.status='active' AND d.published AND b.service_hours IS NOT NULL
       AND btrim(b.address)<>'' AND btrim(b.name)<>''
       AND EXISTS (SELECT FROM tables WHERE branch_id=b.id)
-      AND EXISTS (SELECT FROM menu_items WHERE branch_id=b.id AND available)
+      AND EXISTS (SELECT FROM menu_items WHERE branch_id=b.id AND available AND (sold_out_until IS NULL OR sold_out_until<=now()))
       AND (b.deposit_piastres=0 OR EXISTS (SELECT FROM deposit_methods WHERE active))
 """
 

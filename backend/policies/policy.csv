@@ -30,6 +30,8 @@ p, anonymous, /v1/restaurants, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/restaurants/:id/branches, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/branches/:id, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/branches/:id/menu, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/branches/:id/categories, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/branches/:id/categories, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/branches/:id/availability, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId

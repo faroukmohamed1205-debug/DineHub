@@ -257,7 +257,7 @@ async def branches(restaurantId: UUID, request: Request):
 async def menu(branchId: UUID, request: Request):
     async with request.state.repo.scoped() as db:
         await exists(db, "branches", branchId)
-        return await page(db, request, "SELECT * FROM menu_items WHERE branch_id=$1 AND available", (branchId,))
+        return await page(db, request, "SELECT * FROM menu_items WHERE branch_id=$1 AND available AND (sold_out_until IS NULL OR sold_out_until<=now())", (branchId,))
 
 
 @router.get("/branches/{branchId}/availability")

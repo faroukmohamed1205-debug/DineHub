@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 
+from .catalogue import quote
 from .core import ContractRoute, Problem, actor, forbidden, invalid, keyed, kitchen_topic, missing, now, page, publish, representation, scope
 from .models import MAX_MONEY, OrderInput, OrderItemUpdate, OrderUpdate
 from .reservations import reservation, reservation_access
@@ -14,9 +15,10 @@ ORDER_SQL = "SELECT id,reservation_id,status,total_piastres,release_at,created_a
 async def order_json(db, row):
     result = representation(row)
     lines = await db.fetch(
-        """SELECT menu_item_id,item_name AS name,quantity,unit_price_piastres,line_total_piastres,
+        """SELECT line_id,menu_item_id,item_name AS name,item_name_ar AS name_ar,quantity,unit_price_piastres,
+                  selected_options,additional_piastres,notes,line_total_piastres,
                   status,prep_minutes,prep_started_at
-           FROM order_items WHERE order_id=$1 ORDER BY menu_item_id""", row["id"],
+           FROM order_items WHERE order_id=$1 ORDER BY menu_item_id,line_id""", row["id"],
     )
     result["items"] = [representation(line, "prep_started_at") for line in lines]
     current = now()
@@ -48,15 +50,24 @@ def order_access(principal, booking, row):
 
 @router.post("/reservations/{reservationId}/orders", status_code=201)
 async def create_order(reservationId: UUID, body: OrderInput, request: Request, response: Response):
-    lines = sorted(body.items, key=lambda item: item.menuItemId)
-    quantities = {line.menuItemId: line.quantity for line in lines}
-    if len(quantities) != len(lines):
-        invalid("Menu item IDs must be distinct.")
+    def variant(line):
+        return (line.menuItemId, tuple(sorted((key, tuple(sorted(ids))) for key, ids in line.selections.items()
+                                             if ids)), line.notes or "")
+
+    lines = sorted(body.items, key=variant)
+    if len({variant(line) for line in lines}) != len(lines):
+        invalid("Combine identical variants into one quantity.")
+    item_ids = {line.menuItemId for line in lines}
+    # Excluding default fields preserves existing request hashes for legacy clients.
+    payload = [line.model_dump(exclude_defaults=True) for line in lines]
+    for data in payload:
+        if "selections" in data:
+            data["selections"] = {key: sorted(ids) for key, ids in data["selections"].items()}
     async with request.state.repo.scoped() as db, db.transaction():
         principal = await actor(request, db)
         if not principal["phone"]:
             forbidden()
-        key, digest, existing = await keyed(db, request, principal, "orders", [line.model_dump() for line in lines])
+        key, digest, existing = await keyed(db, request, principal, "orders", payload)
         if existing:
             response.status_code = 200
             return await order_json(db, await order(db, existing))
@@ -68,13 +79,16 @@ async def create_order(reservationId: UUID, body: OrderInput, request: Request, 
         ):
             raise Problem("INVALID_STATE", "This reservation cannot accept orders.")
         items = await db.fetch(
-            """SELECT id,name,price_piastres,prep_minutes FROM menu_items
-               WHERE id=ANY($1::uuid[]) AND branch_id=$2 AND available ORDER BY id FOR SHARE""",
-            list(quantities), booking["branch_id"],
+            """SELECT id,name,name_ar,price_piastres,prep_minutes,choice_groups FROM menu_items
+               WHERE id=ANY($1::uuid[]) AND branch_id=$2 AND available
+               AND (sold_out_until IS NULL OR sold_out_until<=now()) ORDER BY id FOR SHARE""",
+            list(item_ids), booking["branch_id"],
         )
-        if len(items) != len(lines):
+        if len(items) != len(item_ids):
             raise Problem("MENU_ITEM_UNAVAILABLE", "One or more menu items are unavailable.")
-        total = sum(item["price_piastres"] * quantities[item["id"]] for item in items)
+        catalogue = {item["id"]: item for item in items}
+        quotes = [quote(catalogue[line.menuItemId], line) for line in lines]
+        total = sum(quantity * unit for _, _, quantity, unit, *_ in quotes)
         if total > MAX_MONEY:
             invalid("The quoted order exceeds the supported amount.")
         order_id = await db.fetchval(
@@ -83,9 +97,10 @@ async def create_order(reservationId: UUID, body: OrderInput, request: Request, 
             reservationId, key, digest, total, booking["start_at"],
         )
         await db.executemany(
-            """INSERT INTO order_items(order_id,menu_item_id,item_name,quantity,unit_price_piastres,prep_minutes)
-               VALUES($1,$2,$3,$4,$5,$6)""",
-            [(order_id, item["id"], item["name"], quantities[item["id"]], item["price_piastres"], item["prep_minutes"]) for item in items],
+            """INSERT INTO order_items(order_id,menu_item_id,item_name,quantity,unit_price_piastres,
+                                       prep_minutes,item_name_ar,selected_options,additional_piastres,notes)
+               VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+            [(order_id, *line) for line in quotes],
         )
         row = await order(db, order_id)
         payload = await order_json(db, row)
@@ -185,11 +200,15 @@ async def update_order_item(orderId: UUID, itemId: UUID, body: OrderItemUpdate, 
         order_access(principal, booking, row)
         if row["release_at"] > now():
             missing()
-        current = await db.fetchval(
-            "SELECT status FROM order_items WHERE order_id=$1 AND menu_item_id=$2", orderId, itemId,
+        matches = await db.fetch(
+            """SELECT line_id,status FROM order_items WHERE order_id=$1 AND (line_id=$2 OR menu_item_id=$2)
+               ORDER BY (line_id=$2) DESC""", orderId, itemId,
         )
-        if current is None:
+        if not matches:
             missing()
+        if len(matches) > 1 and matches[0]["line_id"] != itemId:
+            raise Problem("AMBIGUOUS_LINE", "Use lineId for an item with multiple variants.")
+        line_id, current = matches[0]
         target = body.status
         if current == target:
             return await order_json(db, row)
@@ -198,7 +217,7 @@ async def update_order_item(orderId: UUID, itemId: UUID, body: OrderItemUpdate, 
             raise Problem("INVALID_STATE", "The order item cannot transition to that status.")
         await db.execute(
             """UPDATE order_items SET status=$3,prep_started_at=COALESCE(prep_started_at,statement_timestamp())
-               WHERE order_id=$1 AND menu_item_id=$2""", orderId, itemId, target,
+               WHERE order_id=$1 AND line_id=$2""", orderId, line_id, target,
         )
         await db.execute(
             """UPDATE orders SET status=CASE WHEN EXISTS(
