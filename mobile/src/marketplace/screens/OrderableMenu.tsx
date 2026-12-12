@@ -1,0 +1,356 @@
+import { randomUUID } from 'expo-crypto';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Image, View } from 'react-native';
+import { ApiError, money, type MarketplaceBooking } from '../../api';
+import { readBookings } from '../accounts';
+import { useCapabilities } from '../capabilities';
+import { cartReducer, initialCartState } from '../cart-state';
+import { useCopy } from '../copy';
+import { ItemCustomization } from '../ItemCustomization';
+import { MBadge, MButton, MCard, MEmpty, MError, MLoading, MOffline, MRow, T } from '../kit';
+import { lineTotal, menuLabel, optionLabels, unitPrice, type MenuDish, type Selections } from '../menu';
+import { previewTotal, variantCount } from '../menu-cart';
+import { menuText } from '../menu-copy';
+import { isSoldOut, readDishMenu } from '../menu-route';
+import { orderGate, priceCheck, reconcileCart, sendCartOrder } from '../order-flow';
+import { createOrderKeys, pickOrderableBooking, type ServedOrder } from '../orders';
+import { useMarketplace } from '../provider';
+import { isStaleResponse, paymentFor, restaurantKey, switchTo } from '../restaurant-switch';
+
+const NO_DISHES: MenuDish[] = [];
+
+type Read = {
+  /** The restaurant key this menu was read for. */
+  key: string;
+  /** The tenant slug the read was made under; the payment destination's owner. */
+  slug: string;
+  /** The branch name as it was when the read happened. */
+  name: string;
+  dishes: MenuDish[];
+};
+
+type Notice = { key: string; count: number };
+
+/**
+ * The ordering body of a branch menu: the dishes with their choice groups, the
+ * item sheet, the variant-aware cart, the send action and the served order.
+ *
+ * Everything here is driven by what the tenant route served. The menu read
+ * remembers the restaurant it was made for, so an answer for a restaurant the
+ * customer already left can never replace the active one, and the payment
+ * destination is only shown through the read that still belongs to the active
+ * restaurant. The cart is the variant cart from `cart-state.ts`, so switching
+ * restaurant empties it and a foreign branch is refused rather than merged.
+ *
+ * The send action goes through `sendCartOrder`, which owns the Idempotency-Key:
+ * a failed attempt keeps its key, so pressing send again replays it and the
+ * service either returns the order it already placed or places exactly one. A
+ * total that differs from the preview is reported as a price change and the
+ * served total is the one shown.
+ */
+export function OrderableMenu({
+  slug,
+  branchId,
+  branchName,
+  token,
+  onTrack,
+}: {
+  slug: string;
+  branchId: string;
+  branchName: string;
+  token?: string;
+  onTrack: (orderId: string) => void;
+}) {
+  const { app } = useMarketplace();
+  const { t, language } = useCopy();
+  const { features } = useCapabilities();
+
+  const activeKey = useMemo(() => restaurantKey({ slug, branchId }), [slug, branchId]);
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
+
+  const [read, setRead] = useState<Read | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [problem, setProblem] = useState<'network' | 'other' | null>(null);
+  const [version, setVersion] = useState(0);
+  const [sheet, setSheet] = useState<MenuDish | undefined>(undefined);
+  const [state, dispatch] = useReducer(cartReducer, initialCartState);
+  const [notice, setNotice] = useState<Notice | undefined>(undefined);
+  const [sending, setSending] = useState(false);
+  const [served, setServed] = useState<ServedOrder | undefined>(undefined);
+  const [booking, setBooking] = useState<MarketplaceBooking | undefined>(undefined);
+  const keys = useRef(createOrderKeys());
+
+  const cartRef = useRef(state.cart);
+  cartRef.current = state.cart;
+
+  // The menu, read for exactly one restaurant. An answer that arrives after the
+  // customer moved on is dropped instead of branding the new restaurant.
+  useEffect(() => {
+    const controller = new AbortController();
+    const key = activeKey;
+    setLoading(true);
+    setProblem(null);
+    readDishMenu(slug, branchId, controller.signal)
+      .then(list => {
+        if (controller.signal.aborted) return;
+        if (isStaleResponse(activeKeyRef.current, key)) return;
+        setRead({ key, slug, name: branchName, dishes: list });
+        setLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        if (isStaleResponse(activeKeyRef.current, key)) return;
+        setProblem(error instanceof ApiError && error.code === 'NETWORK' ? 'network' : 'other');
+        setLoading(false);
+      });
+    return () => controller.abort();
+  }, [slug, branchId, branchName, activeKey, version]);
+
+  // Switching restaurant is a real switch: the cart of the restaurant left
+  // behind is dropped rather than carried into the new one.
+  const previousKey = useRef<string | null>(null);
+  useEffect(() => {
+    const decision = switchTo(previousKey.current, { slug, branchId, name: branchName });
+    previousKey.current = decision.key;
+    if (decision.clearCart) dispatch({ type: 'switchRestaurant', branchId });
+  }, [slug, branchId, branchName]);
+
+  const dishes = read && read.key === activeKey ? read.dishes : NO_DISHES;
+
+  const byId = useMemo(() => {
+    const map: Record<string, MenuDish> = {};
+    for (const dish of dishes) map[dish.id] = dish;
+    return map;
+  }, [dishes]);
+
+  const lookup = useCallback((menuItemId: string) => byId[menuItemId], [byId]);
+
+  // A dish that sold out, or left the menu, between two reads leaves the cart
+  // instead of being sent for the service to refuse.
+  useEffect(() => {
+    if (read === null || read.key !== activeKey) return;
+    const result = reconcileCart(cartRef.current, read.dishes);
+    const dropped = result.removed.concat(result.soldOut);
+    for (const key of dropped) dispatch({ type: 'remove', key });
+    if (result.soldOut.length > 0) {
+      setNotice({ key: 'cart.soldOutRemoved', count: result.soldOut.length });
+    }
+  }, [read, activeKey]);
+
+  // The booking an order belongs to: the customer's own confirmed or seated
+  // booking at this restaurant. Nothing is invented when there is none.
+  useEffect(() => {
+    if (!token) {
+      setBooking(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    readBookings(token, controller.signal)
+      .then(list => {
+        if (controller.signal.aborted) return;
+        setBooking(pickOrderableBooking(list, slug));
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setBooking(undefined);
+      });
+    return () => controller.abort();
+  }, [token, slug]);
+
+  const total = previewTotal(state.cart, lookup);
+  const count = variantCount(state.cart);
+  const gate = orderGate(features, token);
+  const payment = paymentFor<string>(slug, read === null ? null : { slug: read.slug, value: read.name });
+
+  const gateText = gate === 'sign-in'
+    ? menuText('cart.signIn', language)
+    : gate === 'checking'
+      ? menuText('cart.checking', language)
+      : gate === 'unavailable'
+        ? menuText('cart.unavailable', language)
+        : booking
+          ? null
+          : menuText('cart.needBooking', language);
+
+  const noticeText = notice === undefined
+    ? null
+    : menuText(notice.key, language).replace('{count}', String(notice.count));
+
+  const add = (dish: MenuDish) => (selections: Selections, notes: string, quantity: number) => {
+    dispatch({ type: 'add', branchId, menuItemId: dish.id, selections, notes, quantity });
+    setSheet(undefined);
+    setNotice({ key: 'item.added', count: 0 });
+  };
+
+  const send = () => {
+    if (!token || !booking) return;
+    const preview = total;
+    setSending(true);
+    setNotice(undefined);
+    void sendCartOrder({
+      slug,
+      reservationId: booking.id,
+      token,
+      cart: state.cart,
+      keys: keys.current,
+      generate: randomUUID,
+    }).then(outcome => {
+      setSending(false);
+      if (outcome.state === 'sent') {
+        setServed(outcome.order);
+        dispatch({ type: 'clear' });
+        setNotice(priceCheck(preview, outcome.order).changed
+          ? { key: 'problem.priceChanged', count: 0 }
+          : { key: 'cart.sent', count: 0 });
+        return;
+      }
+      if (outcome.state === 'empty') {
+        setNotice({ key: 'cart.empty', count: 0 });
+        return;
+      }
+      setNotice({ key: outcome.labelKey, count: 0 });
+    });
+  };
+
+  if (loading && read === null) return <MLoading />;
+  if (problem === 'network') return <MOffline onRetry={() => setVersion(value => value + 1)} />;
+  if (problem === 'other') return <MError onRetry={() => setVersion(value => value + 1)} />;
+
+  if (sheet) {
+    return (
+      <ItemCustomization dish={sheet} onCancel={() => setSheet(undefined)} onAdd={add(sheet)} />
+    );
+  }
+
+  return (
+    <View style={{ gap: app.spacing.md }}>
+      <T tone="title">{t('restaurant.menu')}</T>
+      <T tone="caption" muted>{branchName}</T>
+
+      {dishes.length === 0 ? <MEmpty title={t('menu.empty')} body={t('explore.noResultsBody')} /> : null}
+
+      {dishes.map(dish => {
+        const name = language === 'en' ? dish.name : dish.nameAr;
+        const description = language === 'en' ? dish.description : dish.descriptionAr;
+        const soldOut = isSoldOut(dish);
+        return (
+          <MCard key={dish.id}>
+            {dish.imageUrl ? (
+              <Image
+                accessibilityLabel={name}
+                source={{ uri: dish.imageUrl }}
+                style={{ height: 120, borderRadius: app.radius.lg, resizeMode: 'cover' }}
+              />
+            ) : null}
+            <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <T tone="heading" style={{ flexShrink: 1 }}>{name}</T>
+              <T>{money(dish.pricePiastres, language)}</T>
+            </MRow>
+            {description.length > 0 ? <T tone="caption" muted>{description}</T> : null}
+            {soldOut ? <MBadge label={menuLabel('soldOut', language)} tone="neutral" /> : null}
+            <MButton
+              label={menuLabel('customise', language)}
+              variant="secondary"
+              disabled={soldOut}
+              onPress={() => setSheet(dish)}
+            />
+          </MCard>
+        );
+      })}
+
+      <MCard>
+        <MRow style={{ justifyContent: 'space-between' }}>
+          <T tone="heading">{menuText('cart.title', language)}</T>
+          <T tone="caption" muted>{String(count)}</T>
+        </MRow>
+
+        {state.cart.lines.length === 0 ? <T tone="caption" muted>{menuText('cart.empty', language)}</T> : null}
+        {state.rejected ? <T tone="caption" muted>{menuText('cart.foreignBranch', language)}</T> : null}
+
+        {state.cart.lines.map(line => {
+          const dish = byId[line.menuItemId];
+          const labels = dish ? optionLabels(dish, line.selections, language) : [];
+          const unit = dish ? unitPrice(dish, line.selections) : 0;
+          return (
+            <View key={line.key} style={{ gap: app.spacing.sm }}>
+              <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <T tone="label" style={{ flexShrink: 1 }}>
+                  {dish ? (language === 'en' ? dish.name : dish.nameAr) : line.menuItemId}
+                </T>
+                <T>{money(lineTotal(unit, line.quantity), language)}</T>
+              </MRow>
+              {labels.length > 0 ? <T tone="caption" muted>{labels.join(' \u00b7 ')}</T> : null}
+              {line.notes.length > 0 ? <T tone="caption" muted>{line.notes}</T> : null}
+              <MRow style={{ flexWrap: 'wrap' }}>
+                <MButton
+                  label="\u2212"
+                  variant="secondary"
+                  disabled={line.quantity <= 1}
+                  onPress={() => dispatch({ type: 'setQuantity', key: line.key, quantity: line.quantity - 1 })}
+                />
+                <T tone="label">{String(line.quantity)}</T>
+                <MButton
+                  label="+"
+                  variant="secondary"
+                  disabled={line.quantity >= 99}
+                  onPress={() => dispatch({ type: 'setQuantity', key: line.key, quantity: line.quantity + 1 })}
+                />
+                <MButton
+                  label={menuText('cart.remove', language)}
+                  variant="ghost"
+                  onPress={() => dispatch({ type: 'remove', key: line.key })}
+                />
+              </MRow>
+            </View>
+          );
+        })}
+
+        {state.cart.lines.length > 0 ? (
+          <>
+            <MRow style={{ justifyContent: 'space-between' }}>
+              <T tone="label">{menuText('cart.expectedTotal', language)}</T>
+              <T tone="heading">{money(total, language)}</T>
+            </MRow>
+            <T tone="caption" muted>{menuText('cart.previewNote', language)}</T>
+            <T tone="caption" muted>{menuText('cart.oneRestaurant', language)}</T>
+          </>
+        ) : null}
+
+        {payment ? (
+          <MRow style={{ justifyContent: 'space-between' }}>
+            <T tone="caption" muted>{menuText('payment.title', language)}</T>
+            <T tone="caption" muted>{payment}</T>
+          </MRow>
+        ) : null}
+
+        {gateText ? <T tone="caption" muted>{gateText}</T> : null}
+        {noticeText ? <T tone="caption" muted>{noticeText}</T> : null}
+
+        <MButton
+          label={menuText('cart.send', language)}
+          disabled={gate !== 'ready' || !booking || state.cart.lines.length === 0 || sending}
+          onPress={send}
+        />
+      </MCard>
+
+      {served ? (
+        <MCard>
+          <MRow style={{ justifyContent: 'space-between' }}>
+            <T tone="heading">{menuText('cart.sent', language)}</T>
+            <MBadge label={served.status} tone="success" />
+          </MRow>
+          <MRow style={{ justifyContent: 'space-between' }}>
+            <T tone="label">{menuText('track.total', language)}</T>
+            <T tone="heading">{money(served.totalPiastres, language)}</T>
+          </MRow>
+          <MButton
+            label={menuText('cart.track', language)}
+            variant="secondary"
+            onPress={() => onTrack(served.id)}
+          />
+        </MCard>
+      ) : null}
+    </View>
+  );
+}
