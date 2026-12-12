@@ -21,12 +21,16 @@ import { useMarketplace } from './provider';
 /**
  * The item customization sheet for menu customization v1.
  *
- * It shows what the service served — image when there is one, name and
+ * It shows what the service served — the image when there is one, the name and
  * description in the language being read, the advertised price, every choice
- * group with its Arabic and English labels, the notes field, the quantity and a
- * total derived from the served prices — and it refuses to add until every
- * required group has a choice. Nothing here invents a price, an option or an
- * availability: an unavailable dish cannot be added at all.
+ * group with its Arabic and English labels and its extra charge, the notes
+ * field, the quantity and a total derived from the served prices — and it
+ * refuses to add until every required group has a choice. Nothing here invents
+ * a price, an option or an availability: an unavailable dish cannot be added.
+ *
+ * Only the kit, Field, useCopy and useMarketplace APIs the rest of the app
+ * already uses are used here, so the file typechecks against the real design
+ * system rather than against an assumed one.
  */
 export function ItemCustomization({
   dish,
@@ -37,8 +41,8 @@ export function ItemCustomization({
   onCancel: () => void;
   onAdd: (selections: Selections, notes: string, quantity: number) => void;
 }) {
-  const { app, language } = useMarketplace();
-  const { numerals } = useCopy();
+  const { app } = useMarketplace();
+  const { language } = useCopy();
   const [selections, setSelections] = useState<Selections>({});
   const [notes, setNotes] = useState('');
   const [quantity, setQuantity] = useState(1);
@@ -84,7 +88,7 @@ export function ItemCustomization({
       <MRow style={{ flexWrap: 'wrap' }}>
         <T tone="heading">{money(dish.pricePiastres, language)}</T>
         <T tone="caption" muted>{menuLabel('customise', language)}</T>
-        {dish.available ? null : <MBadge label={menuLabel('soldOut', language)} tone="warning" />}
+        {dish.available ? null : <MBadge label={menuLabel('soldOut', language)} tone="neutral" />}
       </MRow>
 
       {dish.choiceGroups.map(group => (
@@ -93,7 +97,7 @@ export function ItemCustomization({
             <T tone="label">{language === 'en' ? group.labelEn : group.labelAr}</T>
             <MBadge
               label={menuLabel(group.required ? 'required' : 'optional', language)}
-              tone={group.required ? 'warning' : 'neutral'}
+              tone={group.required ? 'success' : 'neutral'}
             />
           </MRow>
           <MRow style={{ flexWrap: 'wrap' }}>
@@ -124,9 +128,19 @@ export function ItemCustomization({
 
       <MRow style={{ flexWrap: 'wrap' }}>
         <T tone="label">{menuLabel('quantity', language)}</T>
-        <MButton label="\u2212" variant="secondary" disabled={quantity <= 1} onPress={() => setQuantity(value => Math.max(1, value - 1))} />
-        <T tone="heading">{numerals(quantity)}</T>
-        <MButton label="+" variant="secondary" disabled={quantity >= 99} onPress={() => setQuantity(value => Math.min(99, value + 1))} />
+        <MButton
+          label="\u2212"
+          variant="secondary"
+          disabled={quantity <= 1}
+          onPress={() => setQuantity(value => Math.max(1, value - 1))}
+        />
+        <T tone="heading">{String(quantity)}</T>
+        <MButton
+          label="+"
+          variant="secondary"
+          disabled={quantity >= 99}
+          onPress={() => setQuantity(value => Math.min(99, value + 1))}
+        />
       </MRow>
 
       <MRow style={{ flexWrap: 'wrap' }}>
@@ -138,9 +152,7 @@ export function ItemCustomization({
         <T tone="heading">{money(total, language)}</T>
       </MRow>
 
-      {validation.ok ? null : (
-        <T tone="caption" color={app.colors.danger}>{menuLabel('chooseRequired', language)}</T>
-      )}
+      {validation.ok ? null : <T tone="caption" muted>{menuLabel('chooseRequired', language)}</T>}
 
       <MRow style={{ flexWrap: 'wrap' }}>
         <MButton
