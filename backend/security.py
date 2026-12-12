@@ -50,12 +50,13 @@ def needs_rehash(password_hash):
         return True
 
 
-def access_token(subject, role, tenant_id, *, actor_id=None, branch_id=None, phone=None):
+def access_token(subject, role, tenant_id, *, actor_id=None, branch_id=None, phone=None, auth_version=0):
     """Mint a 15 minute access token for an authenticated principal."""
     issued = datetime.now(UTC)
     claims = {
         "sub": str(subject),
         "role": role,
+        "ver": auth_version,
         "tenant": str(tenant_id),
         "typ": "access",
         "jti": str(uuid4()),

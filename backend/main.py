@@ -26,6 +26,7 @@ from .receipt_retention import retention_days
 from .repository import TenantRepository, pii_key
 from .security import signing_secret
 from .tenancy import TenantDirectory
+from .management import router as management_router
 from .worker import background
 
 
@@ -88,6 +89,7 @@ def create_app(*, dev_auth: bool = False) -> FastAPI:
 
     # Tenant resolution wraps every request; the single ABAC check runs inside it.
     # The last middleware added is the outermost, so Tenant is added after Authorization.
+    application.include_router(management_router)
     application.add_middleware(AuthorizationMiddleware)
     application.add_middleware(TenantMiddleware)
 
