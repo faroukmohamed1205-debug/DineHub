@@ -25,3 +25,19 @@ Why: Farouk set the scope change himself. The path already refuses to exist
 when the app runs in production, so it cannot leak into a real deployment.
 
 Reversible: yes, it is replaced by the real provider when one is chosen.
+
+## Theme is a three-way choice, not a dark-mode switch
+
+Decision: the customer sees three theme choices - Dark, Light and Auto - and
+**Auto is the default and follows the phone's own system setting** rather than
+the app deciding for the customer.
+
+Why: Farouk asked for it directly. A lone dark-mode toggle forces the customer
+to fight the app against their own phone, and each restaurant still has its own
+palette. The theme contract the server already returns carries both palettes
+(`bg` / `surface` / `text` and `bgDark` / `surfaceDark` / `textDark`), so this
+is the client resolving which palette to use: no server change and no new
+contract field.
+
+Reversible: yes, one client setting. Auto falls back to the light palette where
+the system preference cannot be read.
