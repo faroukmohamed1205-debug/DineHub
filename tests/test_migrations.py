@@ -1,4 +1,5 @@
 """The migration ledger: ordering, what it records, and what it refuses."""
+import asyncio
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -34,7 +35,7 @@ async def test_ordering_keeps_unnumbered_migrations_first(tmp_path):
     assert sort_key("0002_earlier") > sort_key("tenant-scoped-idempotency")
 
 
-def test_plan_reports_pending_drift_and_unknown(tmp_path):
+async def test_plan_reports_pending_drift_and_unknown(tmp_path):
     first = write(tmp_path, "0001_one.sql")
     write(tmp_path, "0002_two.sql")
     migrations = discover(tmp_path)
@@ -53,7 +54,8 @@ def test_plan_reports_pending_drift_and_unknown(tmp_path):
 
     # A rewrite that keeps the checksum honest is not drift.
     first.write_text("SELECT 1;")
-    assert plan(discover(tmp_path), {one.version: one.checksum}) == ([], [], [])
+    assert plan(discover(tmp_path), {one.version: one.checksum}) == ([two], [], [])
+    assert plan(discover(tmp_path), {one.version: one.checksum, two.version: two.checksum}) == ([], [], [])
 
 
 async def test_ledger_records_applies_once_and_refuses_drift(tmp_path):
@@ -95,6 +97,27 @@ async def test_ledger_records_applies_once_and_refuses_drift(tmp_path):
             assert [m.name for m in marked] == ["0002_second.sql"]
             assert await db.fetchval("SELECT to_regclass('migration_probe_two')") is None
             assert await up(db, discover(tmp_path)) == []
+
+            with pytest.raises(RuntimeError, match="Unknown baseline"):
+                await baseline(db, discover(tmp_path), through="typo")
+
+            await db.execute("INSERT INTO migration_probe VALUES (42)")
+            write(tmp_path, "0003_retry.sql",
+                          "-- legacy\nBEGIN; CREATE TABLE retry(id int); COMMIT;")
+            await db.execute("ALTER TABLE schema_migrations ADD CHECK (version <> '0003_retry')")
+            with pytest.raises(RuntimeError, match="0003_retry.sql"):
+                await up(db, discover(tmp_path))
+            assert await db.fetchval("SELECT to_regclass('retry')") is None
+            assert await db.fetchval("SELECT count(*) FROM schema_migrations") == 2
+            await db.execute("ALTER TABLE schema_migrations DROP CONSTRAINT schema_migrations_version_check")
+            other = await asyncpg.connect(database=database)
+            try:
+                results = await asyncio.gather(up(db, discover(tmp_path)), up(other, discover(tmp_path)))
+                assert sorted(map(len, results)) == [0, 1]
+                assert await db.fetchval("SELECT id FROM migration_probe") == 42
+                assert await db.fetchval("SELECT to_regclass('retry')") is not None
+            finally:
+                await other.close()
         finally:
             await db.close()
     finally:

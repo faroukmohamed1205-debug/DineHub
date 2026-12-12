@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+from functools import wraps
 import os
 import re
 import sys
@@ -49,7 +50,15 @@ class Migration:
     checksum: str
 
     def sql(self) -> str:
-        return self.path.read_text()
+        data = self.path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != self.checksum:
+            raise MigrationError(f"{self.name} changed during discovery")
+        sql = data.decode("utf8")
+        # Existing psql files wrap their body in a transaction.
+        wrapper = re.fullmatch(
+            r"(?:\s|--[^\n]*\n)*BEGIN\s*;(.*)COMMIT\s*;\s*", sql, re.I | re.S
+        )
+        return wrapper[1] if wrapper else sql
 
 
 def _checksum(path: Path) -> str:
@@ -87,6 +96,25 @@ def plan(migrations: list[Migration], applied: dict[str, str]):
     return pending, drifted, unknown
 
 
+class MigrationError(RuntimeError):
+    """Safe to show operators without exposing SQL or row contents."""
+
+
+def serialized(operation):
+    @wraps(operation)
+    async def run(db, *args, **kwargs):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(179021, 1)")
+            role = kwargs.get("role")
+            if role:
+                if not _ROLE.fullmatch(role):
+                    raise MigrationError("role must be a plain identifier")
+                await db.execute(f"SET LOCAL ROLE {role}")
+            await ensure_ledger(db)
+            return await operation(db, *args, **kwargs)
+    return run
+
+
 async def ensure_ledger(db) -> None:
     await db.execute(
         f"""
@@ -102,59 +130,65 @@ async def ensure_ledger(db) -> None:
 
 
 async def recorded(db) -> dict[str, str]:
+    if await db.fetchval("SELECT to_regrole('dinehub_app') IS NOT NULL"):
+        await db.execute(f"REVOKE ALL ON {LEDGER} FROM PUBLIC, dinehub_app")
     rows = await db.fetch(f"SELECT version, checksum FROM {LEDGER}")
     return {row["version"]: row["checksum"] for row in rows}
 
 
 async def record(db, migration: Migration) -> None:
     await db.execute(
-        f"INSERT INTO {LEDGER} (version, name, checksum) VALUES ($1, $2, $3)"
-        " ON CONFLICT (version) DO NOTHING",
+        f"INSERT INTO {LEDGER} (version, name, checksum) VALUES ($1, $2, $3)",
         migration.version,
         migration.name,
         migration.checksum,
     )
 
 
-async def apply(db, migration: Migration, *, role: str | None = None) -> None:
-    """Run one migration and record it, in one transaction.
-
-    The DDL and its ledger row commit together, so a migration can never be
-    half applied and unrecorded.
-    """
-    async with db.transaction():
-        if role:
-            if not _ROLE.match(role):
-                raise ValueError("role must be a plain identifier")
-            await db.execute(f"SET LOCAL ROLE {role}")
-        await db.execute(migration.sql())
+async def apply(db, migration: Migration) -> None:
+    # PL/pgSQL EXECUTE forbids transaction control even inside multi-statement
+    # scripts. Quote both layers on the server (scripts may contain DO $$).
+    try:
+        sql = await db.fetchval(
+            "SELECT 'DO ' || quote_literal('BEGIN EXECUTE ' || quote_literal($1::text) || '; END')",
+            migration.sql(),
+        )
+        await db.execute(sql)
         await record(db, migration)
+    except asyncpg.PostgresError as exc:
+        raise MigrationError(f"{migration.name}: {type(exc).__name__} (SQLSTATE {exc.sqlstate})") from exc
 
 
-async def up(db, migrations: list[Migration] | None = None, *, role: str | None = None):
-    """Apply every pending migration. Returns the ones applied, in order."""
-    migrations = discover() if migrations is None else migrations
-    await ensure_ledger(db)
+async def checked_pending(db, migrations):
     pending, drifted, unknown = plan(migrations, await recorded(db))
     if drifted:
-        raise RuntimeError(
+        raise MigrationError(
             "These migrations changed after they were applied: "
             + ", ".join(m.name for m in drifted)
         )
     if unknown:
-        raise RuntimeError(
+        raise MigrationError(
             "The ledger records migrations that are not on disk: " + ", ".join(unknown)
         )
-    for migration in pending:
-        await apply(db, migration, role=role)
     return pending
 
 
+@serialized
+async def up(db, migrations=None, *, role=None):
+    migrations = discover() if migrations is None else migrations
+    pending = await checked_pending(db, migrations)
+    for migration in pending:
+        await apply(db, migration)
+    return pending
+
+
+@serialized
 async def baseline(
     db,
     migrations: list[Migration] | None = None,
     *,
     through: str | None = None,
+    role: str | None = None,
 ):
     """Record migrations as applied without executing them.
 
@@ -162,23 +196,23 @@ async def baseline(
     version inclusive; without it every migration is recorded.
     """
     migrations = discover() if migrations is None else migrations
-    await ensure_ledger(db)
-    already = await recorded(db)
+    if through is not None and through not in {m.version for m in migrations}:
+        raise MigrationError(f"Unknown baseline version: {through}")
+    migrations = await checked_pending(db, migrations)
     limit = sort_key(through) if through else None
     marked = []
     for migration in migrations:
         if limit is not None and sort_key(migration.version) > limit:
             break
-        if migration.version in already:
-            continue
+        migration.sql()
         await record(db, migration)
         marked.append(migration)
     return marked
 
 
-async def _status(db, directory, stream) -> int:
+@serialized
+async def _status(db, directory, stream, *, role=None) -> int:
     migrations = discover(directory)
-    await ensure_ledger(db)
     pending, drifted, unknown = plan(migrations, await recorded(db))
     print(f"{len(migrations) - len(pending)} applied, {len(pending)} pending", file=stream)
     for migration in pending:
@@ -194,12 +228,12 @@ async def _run(args) -> int:
     db = await asyncpg.connect(os.getenv("DATABASE_URL"))
     try:
         if args.command == "status":
-            return await _status(db, args.directory, sys.stdout)
+            return await _status(db, args.directory, sys.stdout, role=args.role)
         if args.command == "up":
             applied = await up(db, discover(args.directory), role=args.role)
             print(f"{len(applied)} migration(s) applied")
             return 0
-        marked = await baseline(db, discover(args.directory), through=args.through)
+        marked = await baseline(db, discover(args.directory), through=args.through, role=args.role)
         print(f"{len(marked)} migration(s) recorded")
         return 0
     finally:
@@ -211,10 +245,12 @@ def main(argv=None) -> int:
     parser.add_argument("command", choices=["status", "up", "baseline"])
     parser.add_argument("--directory", default=str(MIGRATIONS_DIR))
     parser.add_argument("--through", default=None, help="baseline: stop at this version, inclusive")
-    parser.add_argument("--role", default=None, help="up: SET LOCAL ROLE for each migration")
+    parser.add_argument("--role", default=None, help="SET LOCAL ROLE before accessing the ledger")
     args = parser.parse_args(argv)
     try:
         return asyncio.run(_run(args))
+    except MigrationError as exc:
+        raise SystemExit(f"Migrations failed: {exc}") from None
     except Exception as exc:
         # Driver errors and their details can carry connection strings and rows.
         raise SystemExit(f"Migrations failed ({type(exc).__name__}).") from None
