@@ -17,6 +17,7 @@ import { ExploreScreen } from './marketplace/screens/ExploreScreen';
 import { FavoritesScreen } from './marketplace/screens/FavoritesScreen';
 import { HomeScreen } from './marketplace/screens/HomeScreen';
 import { MenuScreen } from './marketplace/screens/MenuScreen';
+import { OrderScreen } from './marketplace/screens/OrderScreen';
 import { ProfileScreen } from './marketplace/screens/ProfileScreen';
 import { RestaurantScreen } from './marketplace/screens/RestaurantScreen';
 import { TabBar } from './marketplace/TabBar';
@@ -33,7 +34,8 @@ type Screen =
   | { name: 'profile' }
   | { name: 'login'; next?: Screen }
   | { name: 'restaurant'; target: RestaurantRef }
-  | { name: 'menu'; branchId: string; branchName: string }
+  | { name: 'menu'; branchId: string; branchName: string; slug?: string }
+  | { name: 'order'; slug: string; orderId: string }
   | { name: 'storefront' }
   | { name: 'tables'; branch: Branch; search?: Search }
   | DetailScreen
@@ -253,7 +255,8 @@ function CustomerApp() {
   const nav = useMemo<MarketplaceNav>(() => ({
     openExplore: options => setHistory([{ name: 'explore', query: options?.query, mood: options?.mood }]),
     openRestaurant: target => push({ name: 'restaurant', target }),
-    openMenu: (branchId, branchName) => push({ name: 'menu', branchId, branchName }),
+    openMenu: (branchId, branchName, slug) => push({ name: 'menu', branchId, branchName, slug }),
+    openOrder: target => push({ name: 'order', slug: target.slug, orderId: target.orderId }),
     openStorefront: () => push({ name: 'storefront' }),
     openBookings: () => setHistory([{ name: 'bookings' }]),
     openReservationList: () => push({ name: 'reservations' }),
@@ -362,7 +365,18 @@ function CustomerApp() {
       case 'profile': content = <ProfileScreen session={session} nav={nav} />; break;
       case 'login': content = <Login onLogin={login} onBrowse={() => setHistory([{ name: 'home' }])} />; break;
       case 'restaurant': content = <RestaurantScreen target={screen.target} nav={nav} />; break;
-      case 'menu': content = <MenuScreen branchId={screen.branchId} branchName={screen.branchName} nav={nav} />; break;
+      case 'menu':
+        content = (
+          <MenuScreen
+            branchId={screen.branchId}
+            branchName={screen.branchName}
+            slug={screen.slug}
+            token={token}
+            nav={nav}
+          />
+        );
+        break;
+      case 'order': content = <OrderScreen slug={screen.slug} orderId={screen.orderId} token={token} />; break;
       case 'storefront': content = <GuestMenu token={token} onBook={() => nav.openExplore()} />; break;
       case 'tables':
         content = (
