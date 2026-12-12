@@ -13,12 +13,20 @@ export const TABS: { tab: Tab; labelKey: string }[] = [
 ];
 
 /**
- * What a marketplace screen may do. Every one of these lands on a screen that
- * already existed or on a marketplace screen; none of them talks to the API.
+ * How a restaurant is addressed.
+ *
+ * The public directory serves a slug and the tenant catalog only serves an id, so
+ * the nav carries either. A screen must never invent the missing one: a listing
+ * opened from the directory keeps its slug, and a restaurant opened from the
+ * single-restaurant catalog keeps its id.
  */
+export type RestaurantRef =
+  | { restaurantId: string; slug?: string }
+  | { slug: string; restaurantId?: string };
+
 export type MarketplaceNav = {
   openExplore: (options?: { query?: string; mood?: Mood }) => void;
-  openRestaurant: (restaurantId: string) => void;
+  openRestaurant: (target: RestaurantRef) => void;
   openMenu: (branchId: string, branchName: string) => void;
   openStorefront: () => void;
   openBookings: () => void;
@@ -27,7 +35,6 @@ export type MarketplaceNav = {
   openFavorites: () => void;
   openProfile: () => void;
   openLogin: () => void;
-  /** Enters the existing table picker, so booking keeps its current behaviour. */
   reserve: (branch: Branch, search?: Search) => void;
   signOut: () => void;
 };

@@ -1,4 +1,5 @@
 import { useI18n, type I18nValue, type Language, type Translate } from '../i18n';
+import { strings } from './strings';
 
 /**
  * Strings that only the marketplace screens need.
@@ -162,13 +163,20 @@ export type Copy = Omit<I18nValue, 't' | 'formatDate' | 'formatTime'> & {
 
 const toDate = (input: string | number | Date) => (input instanceof Date ? input : new Date(input));
 
-/** The shared i18n helpers plus the marketplace's own strings. */
+/**
+ * The shared i18n helpers plus the marketplace's own strings.
+ *
+ * One lookup for a screen: the marketplace dictionary wins, then the strings this
+ * integration adds (strings.ts), then the shipped dictionary. That way a screen
+ * never has to know which file a sentence came from, and a key added in either
+ * place renders in both languages instead of printing its own name.
+ */
 export function useCopy(): Copy {
   const i18n = useI18n();
   const dict = marketplaceCopy[i18n.language];
   const locale = i18n.language === 'ar' ? 'ar-EG' : 'en-EG';
   const t: Translate = (key, vars) => {
-    const template = dict[key];
+    const template = dict[key] ?? strings[i18n.language][key];
     if (!template) return i18n.t(key, vars);
     if (!vars) return template;
     return Object.keys(vars).reduce(

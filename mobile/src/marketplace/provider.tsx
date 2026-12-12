@@ -8,7 +8,6 @@ import {
 } from '../design';
 import { I18nProvider, useI18n } from '../i18n';
 import { useTheme, type Language } from '../theme';
-import { FavoritesProvider } from './favorites';
 
 type Value = {
   /** The design-system theme: marketplace defaults with the tenant payload layered on. */
@@ -33,6 +32,10 @@ const MarketplaceContext = createContext<Value | null>(null);
  * The tenant payload, the language and the light/dark/auto preference stay owned
  * by the existing ThemeProvider; this only translates them into the design
  * system's AppTheme and hands the screens the setters Profile needs.
+ *
+ * Favorites are deliberately not mounted here: they belong to the signed-in
+ * customer, and this provider has no session. App.tsx mounts FavoritesProvider
+ * inside CapabilitiesProvider, where the token and the account UUID are known.
  */
 export function MarketplaceProvider({ children }: { children: ReactNode }) {
   const { language, setLanguage } = useTheme();
@@ -69,11 +72,7 @@ function Bridge({ children }: { children: ReactNode }) {
     setLanguage,
   }), [app, ready, error, refresh, dark, modePreference, setModePreference, language, setLanguage, t]);
 
-  return (
-    <MarketplaceContext.Provider value={value}>
-      <FavoritesProvider>{children}</FavoritesProvider>
-    </MarketplaceContext.Provider>
-  );
+  return <MarketplaceContext.Provider value={value}>{children}</MarketplaceContext.Provider>;
 }
 
 export function useMarketplace(): Value {
