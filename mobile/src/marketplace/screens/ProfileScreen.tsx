@@ -1,8 +1,9 @@
 import { View } from 'react-native';
 import type { Session } from '../../api';
 import type { ThemePreference } from '../../design';
+import { useCapabilities } from '../capabilities';
 import { useCopy } from '../copy';
-import { enabled } from '../flags';
+import { enabled, pending } from '../flags';
 import { MBadge, MButton, MCard, MChip, MRow, T } from '../kit';
 import type { MarketplaceNav } from '../nav';
 import { useMarketplace } from '../provider';
@@ -16,11 +17,15 @@ const THEMES: { value: ThemePreference; labelKey: string }[] = [
 /**
  * Profile.
  *
- * The session carries a phone number and nothing else, so the customer block
- * shows the phone and never invents a name, email or address. Notification
- * preferences and privacy settings have no endpoint; both are gated by their
- * flag and appear as an explicit "not available yet" row rather than a switch
- * that does nothing.
+ * When the account routes are served, the customer block is GET /v1/me: the
+ * name the customer set, the immutable phone and the locale. When they are not,
+ * it falls back to the phone the session carries and says so, and the account
+ * card prints the honest "not enabled" state instead of an empty form. Nothing
+ * here invents an email, an address or a name.
+ *
+ * Notification preferences and privacy settings have no route in the contract;
+ * both stay gated and appear as an explicit "not available yet" row rather than
+ * a switch that does nothing.
  *
  * Light / Dark / Auto lives here, with Auto as the default: it is the same
  * preference the theme provider has always stored, now with a way back to auto.
@@ -28,7 +33,9 @@ const THEMES: { value: ThemePreference; labelKey: string }[] = [
 export function ProfileScreen({ session, nav }: { session?: Session; nav: MarketplaceNav }) {
   const { app, ready, modePreference, setModePreference, language, setLanguage } = useMarketplace();
   const { t } = useCopy();
-  const phone = session && session.principal.type === 'customer' ? session.principal.phone : undefined;
+  const { account, features, checking } = useCapabilities();
+  const sessionPhone = session && session.principal.type === 'customer' ? session.principal.phone : undefined;
+  const phone = account?.phone ?? sessionPhone;
 
   return (
     <View style={{ gap: app.spacing.lg }}>
@@ -36,18 +43,31 @@ export function ProfileScreen({ session, nav }: { session?: Session; nav: Market
 
       <MCard>
         <T tone="heading">{t('profile.customer')}</T>
+        {checking ? <T tone="caption" muted>{t('state.checkingBody')}</T> : null}
+        {account?.name ? (
+          <>
+            <T tone="caption" muted>{t('profile.name')}</T>
+            <T>{account.name}</T>
+          </>
+        ) : null}
         {phone ? (
           <>
             <T tone="caption" muted>{t('profile.phone')}</T>
             <T>{'\u2066' + phone + '\u2069'}</T>
           </>
-        ) : (
+        ) : !checking ? (
           <>
             <T tone="caption" muted>{t('profile.signedOut')}</T>
             <T tone="caption" muted>{t('profile.signInPrompt')}</T>
             <MButton label={t('common.signIn')} onPress={nav.openLogin} />
           </>
-        )}
+        ) : null}
+        {!checking && !enabled(features, 'profile') ? (
+          <>
+            <MBadge label={t('profile.unavailableTitle')} />
+            <T tone="caption" muted>{t('profile.unavailableBody')}</T>
+          </>
+        ) : null}
       </MCard>
 
       <MCard>
@@ -88,7 +108,9 @@ export function ProfileScreen({ session, nav }: { session?: Session; nav: Market
 
       <MCard>
         <T tone="heading">{t('profile.notifications')}</T>
-        {enabled('notificationPreferences') ? null : (
+        {pending(features, 'notificationPreferences') ? (
+          <T tone="caption" muted>{t('state.checkingBody')}</T>
+        ) : enabled(features, 'notificationPreferences') ? null : (
           <>
             <MBadge label={t('common.notAvailable')} />
             <T tone="caption" muted>{t('profile.soonBody')}</T>
@@ -98,7 +120,9 @@ export function ProfileScreen({ session, nav }: { session?: Session; nav: Market
 
       <MCard>
         <T tone="heading">{t('profile.privacy')}</T>
-        {enabled('privacySettings') ? null : (
+        {pending(features, 'privacySettings') ? (
+          <T tone="caption" muted>{t('state.checkingBody')}</T>
+        ) : enabled(features, 'privacySettings') ? null : (
           <>
             <MBadge label={t('common.notAvailable')} />
             <T tone="caption" muted>{t('profile.soonBody')}</T>

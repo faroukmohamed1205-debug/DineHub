@@ -6,9 +6,11 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, deadline, list, request, type Branch, type Mood, type Reservation, type Session, type Table } from './api';
 import { Detail, Tables, type Search } from './Discovery';
 import { Login } from './Login';
+import { CapabilitiesProvider, useCapabilities } from './marketplace/capabilities';
 import { useCopy } from './marketplace/copy';
+import { FavoritesProvider } from './marketplace/favorites';
 import { MButton, MEmpty, MLoading, T } from './marketplace/kit';
-import type { MarketplaceNav, Tab } from './marketplace/nav';
+import type { MarketplaceNav, RestaurantRef, Tab } from './marketplace/nav';
 import { MarketplaceProvider, useMarketplace } from './marketplace/provider';
 import { BookingsScreen } from './marketplace/screens/BookingsScreen';
 import { ExploreScreen } from './marketplace/screens/ExploreScreen';
@@ -30,7 +32,7 @@ type Screen =
   | { name: 'favorites' }
   | { name: 'profile' }
   | { name: 'login'; next?: Screen }
-  | { name: 'restaurant'; restaurantId: string }
+  | { name: 'restaurant'; target: RestaurantRef }
   | { name: 'menu'; branchId: string; branchName: string }
   | { name: 'storefront' }
   | { name: 'tables'; branch: Branch; search?: Search }
@@ -39,7 +41,6 @@ type Screen =
   | { name: 'booking'; reservation: Reservation }
   | { name: 'preorder'; reservation: Reservation };
 
-/** The five tabs, as screens on the app's own history stack. */
 const TAB_SCREENS: Record<Tab, Screen> = {
   home: { name: 'home' },
   explore: { name: 'explore' },
@@ -62,10 +63,7 @@ function activeTab(screen: Screen): Tab | undefined {
 }
 
 const storageKey = 'customer-session';
-// The app only owns the search-step hold. Once the guest starts a transfer the
-// reservation is theirs to finish inside the transfer window, and while reception
-// reviews the claim there is no deadline at all — so only a `held` row is ever
-// released from here.
+
 function useHoldRelease(token: string | undefined, onUnauthorized: () => void) {
   const [now, setNow] = useState(Date.now);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -178,6 +176,23 @@ function useLayout() {
   }), [app, direction]);
 }
 
+/**
+ * Scopes favorites to the signed-in customer.
+ *
+ * It sits inside CapabilitiesProvider because that is where the token and the
+ * account UUID meet: the provider caches under the account UUID the service
+ * returned, so switching account changes the cache key and one customer's list
+ * can never be shown to another.
+ */
+function Capabilities({ token, children }: { token?: string; children: ReactNode }) {
+  const { features, account } = useCapabilities();
+  return (
+    <FavoritesProvider token={token} accountId={account?.id} features={features}>
+      {children}
+    </FavoritesProvider>
+  );
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
@@ -192,14 +207,8 @@ export default function App() {
 
 function CustomerApp() {
   const {
-    app,
-    appName,
-    ready: marketplaceReady,
-    error: themeError,
-    refresh: refreshTheme,
-    scheme,
-    language,
-    setLanguage,
+    app, appName, ready: marketplaceReady, error: themeError, refresh: refreshTheme,
+    scheme, language, setLanguage,
   } = useMarketplace();
   const { t } = useCopy();
   const [history, setHistory] = useState<Screen[]>([{ name: 'home' }]);
@@ -243,7 +252,7 @@ function CustomerApp() {
 
   const nav = useMemo<MarketplaceNav>(() => ({
     openExplore: options => setHistory([{ name: 'explore', query: options?.query, mood: options?.mood }]),
-    openRestaurant: restaurantId => push({ name: 'restaurant', restaurantId }),
+    openRestaurant: target => push({ name: 'restaurant', target }),
     openMenu: (branchId, branchName) => push({ name: 'menu', branchId, branchName }),
     openStorefront: () => push({ name: 'storefront' }),
     openBookings: () => setHistory([{ name: 'bookings' }]),
@@ -296,8 +305,6 @@ function CustomerApp() {
       push({ name: 'login', next: detail });
       return;
     }
-    // Date, time, party size and mood — the sitting length is the house's call, so
-    // the body carries only the start of the slot.
     const body = {
       tableId: detail.table.id,
       partySize: detail.search.partySize,
@@ -342,128 +349,78 @@ function CustomerApp() {
     content = <MLoading />;
   } else if (themeError) {
     content = (
-      <MEmpty
-        title={t('state.error')}
-        body={t('state.errorBody')}
-        action={t('common.retry')}
-        onAction={refreshTheme}
-      />
+      <MEmpty title={t('state.error')} body={t('state.errorBody')} action={t('common.retry')} onAction={refreshTheme} />
     );
   } else if (!ready) {
     content = <MLoading />;
   } else {
     switch (screen.name) {
-      case 'home':
-        content = <HomeScreen token={token} nav={nav} />;
-        break;
-      case 'explore':
-        content = <ExploreScreen nav={nav} initialQuery={screen.query} initialMood={screen.mood} />;
-        break;
-      case 'bookings':
-        content = <BookingsScreen token={token} nav={nav} />;
-        break;
-      case 'favorites':
-        content = <FavoritesScreen nav={nav} />;
-        break;
-      case 'profile':
-        content = <ProfileScreen session={session} nav={nav} />;
-        break;
-      case 'login':
-        content = <Login onLogin={login} onBrowse={() => setHistory([{ name: 'home' }])} />;
-        break;
-      case 'restaurant':
-        content = <RestaurantScreen restaurantId={screen.restaurantId} nav={nav} />;
-        break;
-      case 'menu':
-        content = <MenuScreen branchId={screen.branchId} branchName={screen.branchName} nav={nav} />;
-        break;
-      case 'storefront':
-        content = <GuestMenu token={token} onBook={() => nav.openExplore()} />;
-        break;
+      case 'home': content = <HomeScreen token={token} nav={nav} />; break;
+      case 'explore': content = <ExploreScreen nav={nav} initialQuery={screen.query} initialMood={screen.mood} />; break;
+      case 'bookings': content = <BookingsScreen token={token} nav={nav} />; break;
+      case 'favorites': content = <FavoritesScreen nav={nav} />; break;
+      case 'profile': content = <ProfileScreen session={session} nav={nav} />; break;
+      case 'login': content = <Login onLogin={login} onBrowse={() => setHistory([{ name: 'home' }])} />; break;
+      case 'restaurant': content = <RestaurantScreen target={screen.target} nav={nav} />; break;
+      case 'menu': content = <MenuScreen branchId={screen.branchId} branchName={screen.branchName} nav={nav} />; break;
+      case 'storefront': content = <GuestMenu token={token} onBook={() => nav.openExplore()} />; break;
       case 'tables':
         content = (
-          <Tables
-            branch={screen.branch}
-            initial={screen.search}
+          <Tables branch={screen.branch} initial={screen.search}
             choose={(table, search) => setHistory(screens => [
               ...screens.slice(0, -1),
               { name: 'tables', branch: screen.branch, search },
               { name: 'detail', branch: screen.branch, table, search },
-            ])}
-          />
+            ])} />
         );
         break;
       case 'detail':
         content = (
-          <Detail
-            branch={screen.branch}
-            table={screen.table}
-            search={screen.search}
-            book={() => book(screen)}
-            waiting={booking.busy}
-            error={booking.error}
-          />
+          <Detail branch={screen.branch} table={screen.table} search={screen.search}
+            book={() => book(screen)} waiting={booking.busy} error={booking.error} />
         );
         break;
       case 'reservations':
-        content = token
-          ? <MyReservations token={token} choose={reservation => push({ name: 'booking', reservation })} />
-          : signInPrompt;
+        content = token ? <MyReservations token={token} choose={reservation => push({ name: 'booking', reservation })} /> : signInPrompt;
         break;
       case 'booking':
         content = token ? (
-          <Booking
-            key={screen.reservation.id}
-            initial={screen.reservation}
-            token={token}
-            now={hold.now}
-            track={hold.track}
-            releaseError={hold.errors[screen.reservation.id]}
-            menu={reservation => push({ name: 'preorder', reservation })}
-          />
+          <Booking key={screen.reservation.id} initial={screen.reservation} token={token} now={hold.now}
+            track={hold.track} releaseError={hold.errors[screen.reservation.id]}
+            menu={reservation => push({ name: 'preorder', reservation })} />
         ) : signInPrompt;
         break;
       case 'preorder':
-        content = token
-          ? <Preorder reservation={screen.reservation} token={token} />
-          : signInPrompt;
+        content = token ? <Preorder reservation={screen.reservation} token={token} /> : signInPrompt;
         break;
     }
   }
 
   return (
-    <SafeAreaView style={styles.root}>
-      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
-      <View style={styles.frame}>
-        <View style={styles.header}>
-          <View style={styles.brand}>
-            {app.logoUrl ? (
-              <Image accessibilityLabel={appName} source={{ uri: app.logoUrl }} style={styles.logo} />
-            ) : null}
-            <T tone="title" numberOfLines={1}>{appName}</T>
-          </View>
-          <View style={styles.actions}>
-            <MButton
-              label={en ? 'العربية' : 'English'}
-              variant="ghost"
-              onPress={() => setLanguage(en ? 'ar' : 'en')}
-            />
-            {history.length > 1 ? (
-              <MButton
-                label={t('common.back')}
-                variant="secondary"
-                onPress={() => { back(); }}
-              />
+    <CapabilitiesProvider token={token}>
+      <Capabilities token={token}>
+        <SafeAreaView style={styles.root}>
+          <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
+          <View style={styles.frame}>
+            <View style={styles.header}>
+              <View style={styles.brand}>
+                {app.logoUrl ? <Image accessibilityLabel={appName} source={{ uri: app.logoUrl }} style={styles.logo} /> : null}
+                <T tone="title" numberOfLines={1}>{appName}</T>
+              </View>
+              <View style={styles.actions}>
+                <MButton label={en ? 'العربية' : 'English'} variant="ghost" onPress={() => setLanguage(en ? 'ar' : 'en')} />
+                {history.length > 1 ? <MButton label={t('common.back')} variant="secondary" onPress={() => { back(); }} /> : null}
+              </View>
+            </View>
+            <ScrollView key={screen.name} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+              {content}
+            </ScrollView>
+            {screen.name !== 'login' ? (
+              <TabBar active={activeTab(screen)} onSelect={tab => setHistory([TAB_SCREENS[tab]])} />
             ) : null}
           </View>
-        </View>
-        <ScrollView key={screen.name} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          {content}
-        </ScrollView>
-        {screen.name !== 'login' ? (
-          <TabBar active={activeTab(screen)} onSelect={tab => setHistory([TAB_SCREENS[tab]])} />
-        ) : null}
-      </View>
-    </SafeAreaView>
+        </SafeAreaView>
+      </Capabilities>
+    </CapabilitiesProvider>
   );
 }
