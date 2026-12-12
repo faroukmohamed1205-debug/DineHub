@@ -27,7 +27,15 @@ export type RestaurantRef =
 export type MarketplaceNav = {
   openExplore: (options?: { query?: string; mood?: Mood }) => void;
   openRestaurant: (target: RestaurantRef) => void;
-  openMenu: (branchId: string, branchName: string) => void;
+  /**
+   * A branch menu. The slug is the tenant the branch belongs to, and it is what
+   * the ordering routes are addressed under (/r/{slug}/v1/...), so a menu opened
+   * from the directory keeps it and a menu opened from the id-only catalog
+   * passes none rather than guessing one.
+   */
+  openMenu: (branchId: string, branchName: string, slug?: string) => void;
+  /** One order, tracked under the restaurant that issued it. */
+  openOrder?: (target: { slug: string; orderId: string }) => void;
   openStorefront: () => void;
   openBookings: () => void;
   openReservationList: () => void;
