@@ -50,13 +50,28 @@ export const spacing = {
   xxxl: 48,
 } as const;
 
-export const radius = {
+/**
+ * Corner radii.
+ *
+ * Deliberately `number` and not a literal type: a restaurant's server theme
+ * payload can override `md`/`lg` (see `buildTheme`), and a literal such as
+ * `md: 12` would reject every value the server sends.
+ */
+export type RadiusScale = {
+  sm: number;
+  md: number;
+  lg: number;
+  xl: number;
+  pill: number;
+};
+
+export const radius: RadiusScale = {
   sm: 8,
   md: 12,
   lg: 16,
   xl: 24,
   pill: 999,
-} as const;
+};
 
 export const type = {
   display: { fontSize: 28, lineHeight: 36, fontWeight: '700' },
