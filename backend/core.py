@@ -94,6 +94,7 @@ class ContractRoute(APIRoute):
                     invalid("Query parameters must occur at most once.")
                 seen.add(key)
             allowed_query = {
+                "onboarding_list": {"after"},
                 "restaurants": {"limit", "cursor"},
                 "branches": {"limit", "cursor"},
                 "branch_tables": {"limit", "cursor"},
@@ -105,6 +106,8 @@ class ContractRoute(APIRoute):
                 "availability": {"limit", "cursor", "startAt", "endAt", "partySize", "mood", "nowOnly"},
                 "reservations": {"limit", "cursor", "status"},
                 "reservation_orders": {"limit", "cursor"},
+                "management_list": {"limit", "cursor"},
+                "resources": {"limit", "cursor"},
                 "kitchen": {"limit", "cursor"},
                 "reservation_payments": {"limit", "cursor"},
                 "transfers": {"limit", "cursor", "status"},
@@ -196,7 +199,14 @@ async def authenticate(db, token):
             unauthorized()
         if claims.get("typ") != "access":
             unauthorized()
-        return principal_from_claims(claims)
+        principal = principal_from_claims(claims)
+        if principal["staff_id"] and not await db.fetchval(
+            """SELECT enabled FROM staff WHERE id=$1 AND role=$2
+               AND branch_id IS NOT DISTINCT FROM $3::uuid AND auth_version=$4""",
+            principal["staff_id"], principal["role"], principal["branch_id"], claims.get("ver", 0),
+        ):
+            unauthorized()
+        return principal
     principal = await db.fetchrow(SESSION_SQL, token_hash(token))
     if principal is None:
         unauthorized()

@@ -50,7 +50,7 @@ class Profile(Input):
 
 PUBLIC = """
     SELECT t.slug,b.restaurant_id,b.id,b.service_hours,b.time_zone,b.deposit_piastres,
-           d.profile,d.accepting_reservations
+           d.profile,(d.accepting_reservations AND (b.paused_until IS NULL OR b.paused_until<=now())) AS accepting_reservations
     FROM directory_profiles d
     JOIN tenants t ON t.id=d.tenant_id
     JOIN branches b ON (b.tenant_id,b.id)=(d.tenant_id,d.branch_id)

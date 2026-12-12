@@ -23,10 +23,12 @@ from .directory import listings, router as directory_router
 from .core import Problem, error_response, log
 from . import accounts
 from .middleware import TenantMiddleware
+from .onboarding import router as onboarding_router
 from .receipt_retention import retention_days
 from .repository import TenantRepository, pii_key
 from .security import signing_secret
 from .tenancy import TenantDirectory
+from .management import router as management_router
 from .worker import background
 
 
@@ -87,9 +89,11 @@ def create_app(*, dev_auth: bool = False) -> FastAPI:
     application.include_router(catalogue_router)
     application.include_router(directory_router)
     application.state.directory_listings = listings
+    application.include_router(onboarding_router)
 
     # Tenant resolution wraps every request; the single ABAC check runs inside it.
     # The last middleware added is the outermost, so Tenant is added after Authorization.
+    application.include_router(management_router)
     application.add_middleware(AuthorizationMiddleware)
     application.add_middleware(TenantMiddleware)
 
