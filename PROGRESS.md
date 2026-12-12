@@ -15,6 +15,58 @@ Branch of record: `release/candidate`. Nothing is merged into `main` without Far
   - the held reservation's status was asserted as `pending`, a state the Stage 11 machine replaced with `held`.
 - The smoke test now also walks the kitchen status flow on the live stack: the kitchen moves the order `placed -> preparing -> ready`, and after each step the guest reads their own order back and sees the same status. That is the customer view of kitchen status, proven end to end rather than in the unit suite alone.
 
+## The full Golden Jewel menu (`feat/full-golden-jewel-menu`)
+
+Farouk's verdict on the local demo was that only the placeholder tenant Nile
+Table showed anything, nothing he asked for was there, and he wants Golden Jewel
+in this build with Arabic/English switching and the logo working. This branch
+takes the menu half of that: Golden Jewel's real menu instead of a 19-dish
+sample. Nothing is merged; the pull request is open against `release/candidate`.
+
+Done on the branch:
+
+- `db/seed/golden-jewel-menu-categories.sql`: Golden Jewel's 17 sections, Arabic
+  and English, in printed-menu order, each with `section` (food / drinks /
+  dessert) and the PDF page it starts on.
+- `db/seed/golden-jewel-menu-1.sql` and `-2.sql`: all 139 items (70 + 69) with
+  their real section, Arabic and English name and description, price in
+  piastres, the choice groups the kitchen offers, the second printed price where
+  there is one, and the review flag on the 3 items the transcription doubts. The
+  original 19 sample dishes keep their ids and their written tagline, story and
+  picture.
+- `db/seed.sql`: the 19-dish Golden Jewel block replaced by the three includes,
+  and Nile Table (8 sections) and Cedar Grill (5) got their own sections so no
+  existing row is left blank.
+- `db/schema.sql` and `db/migrations/menu-catalogue.sql`: the `menu_categories`
+  table and the per-item columns (bilingual text, section, choice groups, second
+  price, review flag and note, PDF page), with the migration backfilling the
+  rows already stored.
+- `backend/Postgres.Dockerfile`: `db/seed` copied beside the seed script, so the
+  container's first boot can resolve the includes.
+- `backend/repository.py`: `menu_categories` registered as a tenant-owned table.
+- `tests/test_golden_jewel_menu.py` (new): 139 items, 17 sections, both languages
+  on a known dish and on every item, 12 items with choice groups, the two drinks
+  priced by size keeping both figures, no null or zero price, the 3 flagged items
+  present and orderable, and the menu paging past one hundred.
+- `tests/test_tenancy.py`: the storefront test now pages the menu instead of
+  reading one capped page, expects 164 seeded cards and asserts the bilingual
+  tagline/story on the 44 rows that carry that copy; every card still has a
+  section and a positive price. `menu_categories` joins the tenant-table list.
+- `DECISIONS.md`: every judgement call written down (section naming, how a
+  two-price drink is modelled, how the flag is represented, no foreign key on
+  the section slug, the 44-card copy assertion, the `\ir` split).
+
+Left on this branch:
+
+- The checks on the pull request are the verification: the backend suite, the
+  migration step and the Docker demo smoke job all have to be green before this
+  is offered for merge. Nothing is merged into `release/candidate` or `main`.
+- Golden Jewel's identity (dark green and gold, the logo, Arabic/English
+  switching in the guest app) is the other half of what Farouk asked for and is
+  not in this branch.
+- The three flagged dishes still need the hotel's confirmation of price and
+  description; they are seeded and visible with the note until then.
+
 ## In progress
 
 - The Docker demo smoke job on `#54`. The job is the answer to "how do I check my environment": it boots `bash scripts/demo.sh` and then drives the live API with `bash scripts/demo-smoke.sh`.
