@@ -279,7 +279,7 @@ async def keyed(db, request, principal, resource, body):
 # The list is explicit rather than a pool-wide jsonb type codec because
 # branches.service_hours is jsonb too and is written with json.dumps; a codec would
 # encode it twice on write and change what service_hours.py receives on read.
-JSON_COLUMNS = {"choice_groups"}
+JSON_COLUMNS = {"choice_groups", "selected_options"}
 
 
 def representation(row, *omit):
