@@ -56,6 +56,11 @@ const NO_TABLES: Table[] = [];
  * disabled feature answers 404 after authorization too: the screen says the
  * restaurant is not available and does not guess which of the two it was.
  *
+ * The menu entry point passes the restaurant's tenant slug along with the branch,
+ * because the ordering routes are addressed /r/{slug}/v1/... and only the profile
+ * knows which restaurant this is. A profile opened from the id-only catalog has no
+ * slug to give, and then none is invented.
+ *
  * Cancellation policy and reviews have no route, so both keep their flag and print
  * the honest line rather than an invented policy or a synthesised rating.
  */
@@ -325,7 +330,7 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
         <MButton
           label={t('restaurant.viewMenu')}
           variant="secondary"
-          onPress={() => nav.openMenu(selected.id, selected.name)}
+          onPress={() => nav.openMenu(selected.id, selected.name, slug)}
         />
       </MCard>
 
@@ -346,7 +351,7 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
       <MSection
         title={t('restaurant.menuPreview')}
         action={t('common.seeAll')}
-        onAction={() => nav.openMenu(selected.id, selected.name)}
+        onAction={() => nav.openMenu(selected.id, selected.name, slug)}
       />
       {!menu.data && !menu.error ? <MLoading /> : null}
       {menu.error ? <T tone="caption" muted>{t('card.availabilityUnknown')}</T> : null}
