@@ -123,7 +123,16 @@ async def test_favorites_are_personal_and_filtered(client, monkeypatch):
     async def listings(db):
         return visible
 
-    monkeypatch.setattr(app.state, "directory_listings", listings, raising=False)
+    # Starlette State stores dynamic attributes in a mapping. Patching the
+    # attribute directly can delete a previously registered provider on undo.
+    original = getattr(app.state, "directory_listings", None)
+    with monkeypatch.context() as patch:
+        patch.setitem(app.state._state, "directory_listings", listings)
+        await check_favorites(client, owner, other, rid, visible, url)
+    assert getattr(app.state, "directory_listings", None) is original
+
+
+async def check_favorites(client, owner, other, rid, visible, url):
     for _ in range(2):
         response = await client.post(url, json={"restaurantId": str(rid)}, headers=owner)
         assert response.status_code == 200, response.text
