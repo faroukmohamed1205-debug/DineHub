@@ -65,6 +65,7 @@ const ar: Record<string, string> = {
   'bookings.emptyPrevious': 'مفيش حجوزات فاتت',
   'bookings.emptyCancelled': 'مفيش حجوزات ملغية',
   'bookings.factsNote': 'بعض تفاصيل الحجز مش متاحة دلوقتي.',
+  'bookings.unknownRestaurant': 'المطعم مش معروف',
 
   'favorites.deviceNote': 'المفضلة محفوظة على الجهاز ده.',
   'favorites.open': 'افتح المطعم',
@@ -136,6 +137,7 @@ const en: Record<string, string> = {
   'bookings.emptyPrevious': 'No past bookings',
   'bookings.emptyCancelled': 'No cancelled bookings',
   'bookings.factsNote': 'Some booking details are not available right now.',
+  'bookings.unknownRestaurant': 'Restaurant unknown',
 
   'favorites.deviceNote': 'Favorites are saved on this device.',
   'favorites.open': 'Open restaurant',

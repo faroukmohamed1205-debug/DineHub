@@ -2,6 +2,7 @@ import {
   availability,
   DEFAULT_SITTING_MINUTES,
   list,
+  request,
   type Branch,
   type MenuItem,
   type Mood,
@@ -76,9 +77,9 @@ export async function readCatalog(signal: AbortSignal): Promise<CatalogEntry[]> 
 export const readBranches = (restaurantId: string, signal: AbortSignal) =>
   list<Branch>('/v1/restaurants/' + restaurantId + '/branches', { signal });
 
-/** GET /v1/branches/{id} */
+/** GET /v1/branches/{id} — one Branch object, not a paged list. */
 export const readBranch = (branchId: string, signal: AbortSignal) =>
-  list<Branch>('/v1/branches/' + branchId, { signal });
+  request<Branch>('/v1/branches/' + branchId, { signal });
 
 export const readMenu = (branchId: string, signal: AbortSignal) =>
   list<MenuItem>('/v1/branches/' + branchId + '/menu', { signal });
