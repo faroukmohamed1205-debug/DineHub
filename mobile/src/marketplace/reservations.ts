@@ -1,5 +1,6 @@
-import { list, request, type Branch, type Reservation, type ReservationStatus, type Restaurant } from '../api';
+import { list, request, type Branch, type BookingStatus, type MarketplaceBooking, type MarketplaceOrder, type OrderStatus, type Reservation, type ReservationStatus, type Restaurant } from '../api';
 import { readAvailability } from './catalog';
+import { readBookings, readOrders } from './accounts';
 
 export type BadgeTone = 'neutral' | 'success' | 'warning' | 'danger';
 
@@ -133,3 +134,86 @@ export async function readReservationFacts(
 
 const groupKey = (reservation: Reservation) =>
   reservation.branchId + '|' + reservation.slot.startAt + '|' + reservation.partySize;
+
+// ---------------------------------------------------------------------------
+// Unified customer history (GET /v1/me/bookings and GET /v1/me/orders).
+//
+// These rows are the caller's linked records across every restaurant, so they
+// carry a slug instead of branchId/tableId. The legacy reservation flow above is
+// untouched: a single-restaurant build keeps using the tenant routes.
+// ---------------------------------------------------------------------------
+
+/** All nine booking statuses the contract defines. */
+export const BOOKING_STATUSES: BookingStatus[] = [
+  'held', 'awaiting_transfer', 'awaiting_review', 'confirmed',
+  'seated', 'completed', 'cancelled', 'expired', 'rejected',
+];
+/** All five order statuses the contract defines. */
+export const ORDER_STATUSES: OrderStatus[] = ['placed', 'preparing', 'ready', 'served', 'cancelled'];
+
+/** The same nine labels the legacy rows use, keyed by the contract's statuses. */
+export const bookingStatusKey: Record<BookingStatus, string> = statusKey;
+export const bookingStatusTone: Record<BookingStatus, BadgeTone> = statusTone;
+
+export const orderStatusKey: Record<OrderStatus, string> = {
+  placed: 'order.placed',
+  preparing: 'order.preparing',
+  ready: 'order.ready',
+  served: 'order.served',
+  cancelled: 'order.cancelled',
+};
+
+export const orderStatusTone: Record<OrderStatus, BadgeTone> = {
+  placed: 'warning',
+  preparing: 'warning',
+  ready: 'success',
+  served: 'success',
+  cancelled: 'neutral',
+};
+
+const TERMINAL: BookingStatus[] = ['cancelled', 'expired', 'rejected'];
+const DONE: BookingStatus[] = ['completed'];
+
+export function bookingBucket(booking: MarketplaceBooking, now: number = Date.now()): Bucket {
+  if (TERMINAL.includes(booking.status)) return 'cancelled';
+  if (DONE.includes(booking.status)) return 'previous';
+  const starts = Date.parse(booking.startsAt);
+  if (Number.isFinite(starts) && starts < now && booking.status !== 'seated') return 'previous';
+  return 'upcoming';
+}
+
+/** The next booking worth showing on Home, or undefined when there is none. */
+export function pickUpcomingBooking(
+  bookings: MarketplaceBooking[],
+  now: number = Date.now(),
+): MarketplaceBooking | undefined {
+  return bookings
+    .filter(booking => bookingBucket(booking, now) === 'upcoming')
+    .sort((left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt))[0];
+}
+
+/** The documented order: newest createdAt first, then id ascending. */
+export function sortHistory<T extends { id: string; createdAt: string }>(items: T[]): T[] {
+  return [...items].sort((left, right) => {
+    const leftAt = Date.parse(left.createdAt);
+    const rightAt = Date.parse(right.createdAt);
+    const leftTime = Number.isFinite(leftAt) ? leftAt : 0;
+    const rightTime = Number.isFinite(rightAt) ? rightAt : 0;
+    if (leftTime !== rightTime) return rightTime - leftTime;
+    return left.id.localeCompare(right.id);
+  });
+}
+
+export type History = { bookings: MarketplaceBooking[]; orders: MarketplaceOrder[] };
+
+/**
+ * Both unified lists. They are read together because a screen that shows a
+ * customer's history needs both, and each is already paginated by the server.
+ */
+export async function readHistory(token: string, signal: AbortSignal): Promise<History> {
+  const [bookings, orders] = await Promise.all([
+    readBookings(token, signal),
+    readOrders(token, signal),
+  ]);
+  return { bookings: sortHistory(bookings), orders: sortHistory(orders) };
+}
