@@ -59,6 +59,12 @@ p, owner, /v1/tables/*, *, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/branches/*, *, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/payments/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres && (r.act != "refund" || r.sub.shiftOpen)
 p, owner, /v1/payments/*/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, owner, /v1/management/*, *, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/management/branches, read, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/management/branches/*, *, r.obj.tenantId == r.sub.tenantId
+p, platform_admin, /v1/management/branches, read, r.sub.platform
+p, platform_admin, /v1/management/branches/*, *, r.sub.platform
+p, anonymous, /v1/staff/accept, create, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/menu/*, *, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/shifts/*, *, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId

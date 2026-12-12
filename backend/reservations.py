@@ -277,6 +277,7 @@ async def availability(branchId: UUID, request: Request, startAt: Timestamp, end
     if not 1 <= partySize <= 32767:
         invalid("Party size must be from 1 to 32767.")
     async with request.state.repo.scoped() as db:
+        await require_open(db,branchId,startAt)
         branch = await service_branch(db, branchId)
         check_service_hours(branch, startAt, endAt)
         await check_admission(db, branchId, startAt, endAt, partySize)
@@ -332,6 +333,7 @@ async def book(body: Booking, request: Request, response: Response):
                     invalid("Party size exceeds the table capacity.")
                 if body.mood is not None and table["mood"] != body.mood:
                     invalid("The table does not suit the chosen mood.")
+                await require_open(db, await db.fetchval("SELECT branch_id FROM tables WHERE id=$1",body.tableId),start)
                 customer_id = await customers.ensure(db, principal["phone"])
                 if principal.get("customer_id") and customer_id != principal["customer_id"]:
                     # Erasure may have committed after middleware authentication.
@@ -519,6 +521,7 @@ async def walk_in(body: WalkIn, request: Request, response: Response):
                 check_service_hours(branch, start, end)
                 await check_admission(db,principal["branch_id"],start,end,body.partySize)
                 slot = asyncpg.Range(start, end)
+                await require_open(db,principal["branch_id"],start)
                 expired = await require_seating_slot(db, body.tableId, body.partySize, capacities[body.tableId], slot)
                 reservation_id = await db.fetchval(
                     """INSERT INTO reservations(table_id,party_size,slot,status,idempotency_key,request_hash,deposit_piastres)
@@ -598,6 +601,18 @@ async def move_party(tableId: UUID, body: TableMove, request: Request):
     await changed_reservations(redis, [*expired, row])
     await publish(redis, [kitchen_topic(row)])
     return reservation_json(row)
+
+
+async def require_open(db, branch_id, start):
+    row = await db.fetchrow("""
+        SELECT b.paused_until, d.accepting_reservations, d.published, t.status
+        FROM branches b JOIN tenants t ON t.id=b.tenant_id
+        LEFT JOIN directory_profiles d ON d.branch_id=b.id WHERE b.id=$1 FOR SHARE OF b
+    """,branch_id)
+    if not row or row["status"] != "active":
+        missing()
+    if (row["paused_until"] and start < row["paused_until"]) or row["accepting_reservations"] is False or row["published"] is False:
+        raise Problem("OUTSIDE_SERVICE_HOURS", "This restaurant is closed to new reservations.")
 
 
 async def service_branch(db, branch_id, *, lock=False):
