@@ -3,8 +3,11 @@ name: CodeQL
 on:
   push:
     branches: [main]
+  # The release branch is what gets shipped, so it needs the security analysis
+  # too. It used to be main and audit/gap-report only, which left every pull
+  # request into release/candidate without a CodeQL check at all.
   pull_request:
-    branches: [main, audit/gap-report]
+    branches: [main, audit/gap-report, release/candidate]
   schedule:
     - cron: "0 3 * * 1"
 
