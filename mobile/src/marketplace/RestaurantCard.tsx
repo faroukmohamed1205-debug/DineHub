@@ -37,7 +37,10 @@ export function RestaurantCard({
   const name = pick(card.name, language);
   const monogram = name.trim().slice(0, 1) || '\u00b7';
   const level = card.priceRange === null ? null : (card.priceRange as 1 | 2 | 3 | 4);
-  const place = [pick(card.area, language), pick(card.city, language)].filter(value => value.length > 0).join(' \u00b7 ');
+  const place = [
+    card.area ? pick(card.area, language) : '',
+    card.city ? pick(card.city, language) : '',
+  ].filter(value => value.length > 0).join(' \u00b7 ');
 
   return (
     <MCard>

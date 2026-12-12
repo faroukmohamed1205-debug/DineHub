@@ -164,7 +164,7 @@ export function HomeScreen({ token, nav }: { token?: string; nav: MarketplaceNav
       card={card}
       tables={card.branchId ? freeTablesFor(card.branchId, availability.data) : undefined}
       favorite={favorites.has(card.restaurantId)}
-      onOpen={() => nav.openRestaurant({ restaurantId: card.restaurantId, slug: card.slug })}
+      onOpen={() => nav.openRestaurant({ restaurantId: card.restaurantId, slug: card.slug ?? undefined })}
       onToggleFavorite={() => { void favorites.toggle(card.restaurantId); }}
     />
   ));
