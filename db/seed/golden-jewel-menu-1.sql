@@ -23,11 +23,14 @@
 INSERT INTO menu_items (id, tenant_id, branch_id, category_slug, name, name_ar,
                         description, description_ar, price_piastres, price_max_piastres,
                         choice_groups, needs_review, review_note, pdf_page, mood_tags)
+-- price_max_piastres is cast on purpose. No dish in this half of the menu is printed
+-- with a second price, so its VALUES column holds nothing but NULLs, and PostgreSQL
+-- resolves a column of nothing but NULLs to text - which will not assign to piastres.
 SELECT ('42000000-0000-4000-8000-' || source_id)::uuid,
        '10000000-0000-4000-8000-000000000003'::uuid,
        '22000000-0000-4000-8000-000000000003'::uuid,
        category_slug, name_en, name_ar, desc_en, desc_ar,
-       price_piastres, price_max_piastres, choice_groups::jsonb,
+       price_piastres, price_max_piastres::int, choice_groups::jsonb,
        needs_review, review_note, pdf_page, moods::table_mood[]
 FROM (VALUES
     ('000000000008', 'appetizers', 'kobbebah', 'Kobbebah', 'كبيبة برغل',
