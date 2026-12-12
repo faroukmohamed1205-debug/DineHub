@@ -16,6 +16,7 @@ import {
   type MenuDish,
   type Selections,
 } from './menu';
+import { menuText } from './menu-copy';
 import { useMarketplace } from './provider';
 
 /**
@@ -27,6 +28,13 @@ import { useMarketplace } from './provider';
  * field, the quantity and a total derived from the served prices — and it
  * refuses to add until every required group has a choice. Nothing here invents
  * a price, an option or an availability: an unavailable dish cannot be added.
+ *
+ * A group is single-choice unless the served maxSelections says otherwise, so a
+ * size, a cooking preference and a sauce are all just groups here: the sheet
+ * never hardcodes an option name, it renders whatever the menu served and states
+ * the limit the group carries ("choose one", or "choose up to N · selected M").
+ * A group still missing a required choice says so on its own line, so a long
+ * sheet with several groups points at the one that is not answered yet.
  *
  * Only the kit, Field, useCopy and useMarketplace APIs the rest of the app
  * already uses are used here, so the file typechecks against the real design
@@ -91,31 +99,45 @@ export function ItemCustomization({
         {dish.available ? null : <MBadge label={menuLabel('soldOut', language)} tone="neutral" />}
       </MRow>
 
-      {dish.choiceGroups.map(group => (
-        <View key={group.id} style={{ gap: app.spacing.sm }}>
-          <MRow style={{ flexWrap: 'wrap' }}>
-            <T tone="label">{language === 'en' ? group.labelEn : group.labelAr}</T>
-            <MBadge
-              label={menuLabel(group.required ? 'required' : 'optional', language)}
-              tone={group.required ? 'success' : 'neutral'}
-            />
-          </MRow>
-          <MRow style={{ flexWrap: 'wrap' }}>
-            {group.choices.map(choice => {
-              const extra = choice.extraPiastres ?? 0;
-              const label = language === 'en' ? choice.labelEn : choice.labelAr;
-              return (
-                <MChip
-                  key={choice.id}
-                  label={extra > 0 ? label + ' \u00b7 ' + money(extra, language) : label}
-                  selected={(selections[group.id] ?? []).indexOf(choice.id) >= 0}
-                  onPress={() => toggle(group, choice.id)}
-                />
-              );
-            })}
-          </MRow>
-        </View>
-      ))}
+      {dish.choiceGroups.map(group => {
+        const limit = maxSelectable(group);
+        const picked = (selections[group.id] ?? []).length;
+        const missing = validation.missing.indexOf(group.id) >= 0;
+        return (
+          <View key={group.id} style={{ gap: app.spacing.sm }}>
+            <MRow style={{ flexWrap: 'wrap' }}>
+              <T tone="label">{language === 'en' ? group.labelEn : group.labelAr}</T>
+              <MBadge
+                label={menuLabel(group.required ? 'required' : 'optional', language)}
+                tone={group.required ? 'success' : 'neutral'}
+              />
+              <T tone="caption" muted>
+                {limit > 1
+                  ? menuText('group.chooseUpTo', language)
+                    + ' ' + String(limit)
+                    + ' \u00b7 ' + menuText('group.selected', language)
+                    + ' ' + String(picked)
+                  : menuText('group.chooseOne', language)}
+              </T>
+            </MRow>
+            <MRow style={{ flexWrap: 'wrap' }}>
+              {group.choices.map(choice => {
+                const extra = choice.extraPiastres ?? 0;
+                const label = language === 'en' ? choice.labelEn : choice.labelAr;
+                return (
+                  <MChip
+                    key={choice.id}
+                    label={extra > 0 ? label + ' \u00b7 ' + money(extra, language) : label}
+                    selected={(selections[group.id] ?? []).indexOf(choice.id) >= 0}
+                    onPress={() => toggle(group, choice.id)}
+                  />
+                );
+              })}
+            </MRow>
+            {missing ? <MBadge label={menuText('group.missing', language)} tone="neutral" /> : null}
+          </View>
+        );
+      })}
 
       {chosen.length > 0 ? <T tone="caption" muted>{chosen.join(' \u00b7 ')}</T> : null}
 
