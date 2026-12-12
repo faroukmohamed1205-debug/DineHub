@@ -29,7 +29,7 @@ DEFAULT_TRANSFER_WINDOW_MINUTES = 30
 
 # Fixed internal table names; anything else is a programming error, never input.
 TENANT_TABLES = frozenset({
-    "restaurants", "branches", "tables", "menu_items", "staff", "sessions",
+    "restaurants", "branches", "tables", "menu_categories", "menu_items", "staff", "sessions",
     "refresh_tokens", "customers", "reservations", "orders", "order_items",
     "payments", "deposit_methods", "deposit_transfers", "wallet_events",
     "wallet_actions", "reservation_staff_actions", "shifts", "tenant_theme",

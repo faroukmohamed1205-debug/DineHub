@@ -25,11 +25,11 @@ CEDAR_TABLE = "31000000-0000-4000-8000-000000000001"
 # Every table the schema says is tenant-owned. Each must carry tenant_id NOT NULL, a
 # foreign key to tenants, an index led by tenant_id and a forced row level policy.
 TENANT_TABLES = [
-    "restaurants", "branches", "tables", "menu_items", "staff", "sessions",
-    "refresh_tokens", "customers", "reservations", "orders", "order_items",
-    "payments", "deposit_methods", "deposit_transfers", "wallet_events",
-    "wallet_actions", "reservation_staff_actions", "shifts", "tenant_theme",
-    "audit_events",
+    "restaurants", "branches", "tables", "menu_items", "menu_categories", "staff",
+    "sessions", "refresh_tokens", "customers", "reservations", "orders",
+    "order_items", "payments", "deposit_methods", "deposit_transfers",
+    "wallet_events", "wallet_actions", "reservation_staff_actions", "shifts",
+    "tenant_theme", "audit_events",
 ]
 
 # Each fixture booking gets a day of its own, so two fixtures can never collide on
@@ -72,6 +72,24 @@ async def staff_token(tenant_id, branch_id, role):
 
 def auth(token, key=None):
     return {"Authorization": f"Bearer {token}", **({"Idempotency-Key": str(key)} if key else {})}
+
+
+async def all_menu_items(client, slug, branch_id):
+    """Every item on one branch's menu, page by page.
+
+    The route pages at 100 rows and Golden Jewel's printed menu is longer than a
+    single page, so one capped call would only ever see the first hundred dishes.
+    """
+    items, cursor = {}, None
+    while True:
+        params = {"limit": 100, **({"cursor": cursor} if cursor else {})}
+        response = await client.get(f"/r/{slug}/v1/branches/{branch_id}/menu", params=params)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        items.update({row["id"]: row for row in body["items"]})
+        cursor = body.get("nextCursor")
+        if not cursor:
+            return items
 
 
 async def guest_token(client, monkeypatch, slug="nile-table"):
@@ -215,13 +233,9 @@ async def test_three_storefronts_render_with_their_own_theme_and_menu(client):
         # Golden Jewel's identity is its own: no colour is borrowed from Cedar Grill.
         assert jewel.json()["theme"][key] != cedar.json()["theme"][key], key
 
-    nile_menu = await client.get(f"/r/nile-table/v1/branches/{NILE_BRANCH}/menu", params={"limit": 100})
-    cedar_menu = await client.get(f"/r/cedar-grill/v1/branches/{CEDAR_BRANCH}/menu", params={"limit": 100})
-    jewel_menu = await client.get(f"/r/golden-jewel/v1/branches/{JEWEL_BRANCH}/menu", params={"limit": 100})
-    assert (nile_menu.status_code, cedar_menu.status_code, jewel_menu.status_code) == (200, 200, 200)
-    nile_items = {row["id"]: row for row in nile_menu.json()["items"]}
-    cedar_items = {row["id"]: row for row in cedar_menu.json()["items"]}
-    jewel_items = {row["id"]: row for row in jewel_menu.json()["items"]}
+    nile_items = await all_menu_items(client, "nile-table", NILE_BRANCH)
+    cedar_items = await all_menu_items(client, "cedar-grill", CEDAR_BRANCH)
+    jewel_items = await all_menu_items(client, "golden-jewel", JEWEL_BRANCH)
     assert nile_items and cedar_items and jewel_items
     assert not set(nile_items) & set(cedar_items)
     assert not set(jewel_items) & set(nile_items)
@@ -233,13 +247,21 @@ async def test_three_storefronts_render_with_their_own_theme_and_menu(client):
     # suits. The card contract is about the three seeded menus; other suites create
     # bare menu rows in the same branch for their order tests, so the seeded ids
     # (4000… Nile Table, 4100… Cedar Grill, 4200… Golden Jewel) are the ones checked.
+    # Golden Jewel now carries the hotel's whole printed menu, so the 120 dishes
+    # beyond the original sample have a name in both languages but no marketing
+    # copy of their own: the tagline and story are asserted on the 44 rows that do.
     cards = [row for row in [*nile_items.values(), *cedar_items.values(), *jewel_items.values()]
              if str(row["id"]).startswith(("40000000-", "41000000-", "42000000-"))]
-    assert len(cards) == 44
-    for row in cards:
+    assert len(cards) == 164
+    with_copy = [row for row in cards if row["taglineAr"] or row["taglineEn"]]
+    assert len(with_copy) == 44
+    for row in with_copy:
         assert row["taglineAr"] and row["taglineEn"], row["name"]
         assert row["storyAr"] and row["storyEn"], row["name"]
         assert row["pricePiastres"] > 0 and row["moodTags"], row["name"]
+    for row in cards:
+        assert row["categorySlug"], row["name"]
+        assert row["pricePiastres"] > 0, row["name"]
 
     # The same palette is served for the staff dashboard.
     staff = await staff_token(NILE, NILE_BRANCH, "manager")

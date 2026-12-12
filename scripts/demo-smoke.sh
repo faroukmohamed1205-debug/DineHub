@@ -49,8 +49,11 @@ tables=$(request --get --data-urlencode "startAt=$start" --data-urlencode "endAt
   --data-urlencode 'partySize=2' --data-urlencode 'mood=quiet' "$api/branches/$branch/availability")
 printf 'Quiet tables: %s\n' "$(printf '%s' "$tables" | field "[\"items\"]")"
 table=$(printf '%s' "$tables" | python_in_api "import json, sys; tables = json.load(sys.stdin)['items']; assert tables and all(t['mood'] == 'quiet' for t in tables); print(tables[0]['id'])")
-hold=$(post reservations "{\"tableId\":\"$table\",\"partySize\":2,\"slot\":{\"startAt\":\"$start\",\"endAt\":\"$end\"}}" "$customer")
-reservation=$(printf '%s' "$hold" | python_in_api "import json, sys; r = json.load(sys.stdin); assert r['status'] == 'pending'; print(r['id'])")
+
+# The guest picks a start time only: how long the table is held is the house's
+# decision, so sending slot.endAt is a 400 and not a duration the guest controls.
+hold=$(post reservations "{\"tableId\":\"$table\",\"partySize\":2,\"slot\":{\"startAt\":\"$start\"}}" "$customer")
+reservation=$(printf '%s' "$hold" | python_in_api "import json, sys; r = json.load(sys.stdin); assert r['status'] == 'held', r['status']; print(r['id'])")
 printf 'Held reservation %s.\n' "$reservation"
 
 payment=$(post "reservations/$reservation/payments" '{"purpose":"deposit","method":"cash"}' "$reception")
@@ -67,3 +70,15 @@ request -H "Authorization: Bearer $manager" "$api/reservations/$reservation" |
 printf '\nKitchen order (kitchen):\n'
 request -H "Authorization: Bearer $kitchen" "$api/branches/$branch/kitchen/orders" |
   python_in_api "import json, sys; order = next(o for o in json.load(sys.stdin)['items'] if o['id'] == '$order_id'); assert order['reservationId'] == '$reservation' and order['status'] == 'placed'; print(json.dumps(order, indent=2))"
+
+# The kitchen walks the order forward and the guest watches it happen: after each
+# staff transition the guest reads the same order back, so the customer-visible
+# status is proven on the live stack and not only in the unit suite.
+printf '\nKitchen walks the order and the guest follows it:\n'
+for status in preparing ready; do
+  request -X PATCH -H 'Content-Type: application/json' -H "Authorization: Bearer $kitchen" \
+    --data "{\"status\":\"$status\"}" "$api/orders/$order_id" |
+    python_in_api "import json, sys; o = json.load(sys.stdin); assert o['status'] == '$status', o['status']; print('kitchen ->', o['status'])"
+  request -H "Authorization: Bearer $customer" "$api/orders/$order_id" |
+    python_in_api "import json, sys; o = json.load(sys.stdin); assert o['status'] == '$status', o['status']; print('guest sees', o['status'])"
+done
