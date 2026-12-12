@@ -22,6 +22,10 @@
 # start from tenant equality like every other row here.
 
 # --- anonymous: the signup-free guest surface ------------------------------
+p, anonymous, /v1/directory/restaurants, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/directory/restaurants/:slug, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/directory/areas, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/directory/cuisines, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/restaurants, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/restaurants/:id/branches, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/branches/:id, read, r.obj.tenantId == r.sub.tenantId

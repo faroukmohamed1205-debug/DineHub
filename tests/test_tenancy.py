@@ -25,7 +25,7 @@ CEDAR_TABLE = "31000000-0000-4000-8000-000000000001"
 # Every table the schema says is tenant-owned. Each must carry tenant_id NOT NULL, a
 # foreign key to tenants, an index led by tenant_id and a forced row level policy.
 TENANT_TABLES = [
-    "restaurants", "branches", "tables", "menu_items", "menu_categories", "staff",
+    "restaurants", "branches", "directory_profiles", "tables", "menu_items", "menu_categories", "staff",
     "sessions", "refresh_tokens", "customers", "reservations", "orders",
     "order_items", "payments", "deposit_methods", "deposit_transfers",
     "wallet_events", "wallet_actions", "reservation_staff_actions", "shifts",
