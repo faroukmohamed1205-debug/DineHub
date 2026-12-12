@@ -255,9 +255,20 @@ async def keyed(db, request, principal, resource, body):
     return key, digest, existing["id"] if existing else None
 
 
+# A jsonb column arrives from the driver as text, and a client cannot render text as
+# the structure it describes: the guest app draws a dish's choice groups as pickers
+# from the array itself. The columns named here are decoded on the way out.
+#
+# The list is explicit rather than a pool-wide jsonb type codec because
+# branches.service_hours is jsonb too and is written with json.dumps; a codec would
+# encode it twice on write and change what service_hours.py receives on read.
+JSON_COLUMNS = {"choice_groups"}
+
+
 def representation(row, *omit):
     return {
-        parts[0] + "".join(part.title() for part in parts[1:]): value
+        parts[0] + "".join(part.title() for part in parts[1:]):
+            json.loads(value) if key in JSON_COLUMNS and isinstance(value, str) else value
         for key, value in row.items() if key not in omit
         for parts in [key.split("_")]
     }
