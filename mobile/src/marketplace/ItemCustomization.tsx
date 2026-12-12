@@ -1,0 +1,155 @@
+import { useState } from 'react';
+import { Image, View } from 'react-native';
+import { money } from '../api';
+import { Field } from './Field';
+import { MBadge, MButton, MCard, MChip, MRow, T } from './kit';
+import { useCopy } from './copy';
+import {
+  lineTotal,
+  maxSelectable,
+  menuLabel,
+  normalizeSelections,
+  optionLabels,
+  unitPrice,
+  validateSelections,
+  type MenuChoiceGroup,
+  type MenuDish,
+  type Selections,
+} from './menu';
+import { useMarketplace } from './provider';
+
+/**
+ * The item customization sheet for menu customization v1.
+ *
+ * It shows what the service served — image when there is one, name and
+ * description in the language being read, the advertised price, every choice
+ * group with its Arabic and English labels, the notes field, the quantity and a
+ * total derived from the served prices — and it refuses to add until every
+ * required group has a choice. Nothing here invents a price, an option or an
+ * availability: an unavailable dish cannot be added at all.
+ */
+export function ItemCustomization({
+  dish,
+  onCancel,
+  onAdd,
+}: {
+  dish: MenuDish;
+  onCancel: () => void;
+  onAdd: (selections: Selections, notes: string, quantity: number) => void;
+}) {
+  const { app, language } = useMarketplace();
+  const { numerals } = useCopy();
+  const [selections, setSelections] = useState<Selections>({});
+  const [notes, setNotes] = useState('');
+  const [quantity, setQuantity] = useState(1);
+
+  const validation = validateSelections(dish, selections);
+  const unit = unitPrice(dish, selections);
+  const total = lineTotal(unit, quantity);
+  const chosen = optionLabels(dish, selections, language);
+  const name = language === 'en' ? dish.name : dish.nameAr;
+  const description = language === 'en' ? dish.description : dish.descriptionAr;
+
+  const toggle = (group: MenuChoiceGroup, choiceId: string) => {
+    setSelections(current => {
+      const existing = current[group.id] ?? [];
+      const limit = maxSelectable(group);
+      const has = existing.indexOf(choiceId) >= 0;
+      let next: string[];
+      if (has) next = existing.filter(id => id !== choiceId);
+      else if (limit <= 1) next = [choiceId];
+      else if (existing.length >= limit) next = existing;
+      else next = existing.concat([choiceId]);
+      const updated: Selections = { ...current };
+      if (next.length === 0) delete updated[group.id];
+      else updated[group.id] = next;
+      return updated;
+    });
+  };
+
+  const canAdd = validation.ok && dish.available;
+
+  return (
+    <MCard>
+      {dish.imageUrl ? (
+        <Image
+          accessibilityLabel={name}
+          source={{ uri: dish.imageUrl }}
+          style={{ height: 180, borderRadius: app.radius.lg, resizeMode: 'cover' }}
+        />
+      ) : null}
+
+      <T tone="title">{name}</T>
+      {description.length > 0 ? <T tone="caption" muted>{description}</T> : null}
+      <MRow style={{ flexWrap: 'wrap' }}>
+        <T tone="heading">{money(dish.pricePiastres, language)}</T>
+        <T tone="caption" muted>{menuLabel('customise', language)}</T>
+        {dish.available ? null : <MBadge label={menuLabel('soldOut', language)} tone="warning" />}
+      </MRow>
+
+      {dish.choiceGroups.map(group => (
+        <View key={group.id} style={{ gap: app.spacing.sm }}>
+          <MRow style={{ flexWrap: 'wrap' }}>
+            <T tone="label">{language === 'en' ? group.labelEn : group.labelAr}</T>
+            <MBadge
+              label={menuLabel(group.required ? 'required' : 'optional', language)}
+              tone={group.required ? 'warning' : 'neutral'}
+            />
+          </MRow>
+          <MRow style={{ flexWrap: 'wrap' }}>
+            {group.choices.map(choice => {
+              const extra = choice.extraPiastres ?? 0;
+              const label = language === 'en' ? choice.labelEn : choice.labelAr;
+              return (
+                <MChip
+                  key={choice.id}
+                  label={extra > 0 ? label + ' \u00b7 ' + money(extra, language) : label}
+                  selected={(selections[group.id] ?? []).indexOf(choice.id) >= 0}
+                  onPress={() => toggle(group, choice.id)}
+                />
+              );
+            })}
+          </MRow>
+        </View>
+      ))}
+
+      {chosen.length > 0 ? <T tone="caption" muted>{chosen.join(' \u00b7 ')}</T> : null}
+
+      <Field
+        label={menuLabel('notes', language)}
+        value={notes}
+        onChangeText={setNotes}
+        placeholder={menuLabel('notesHint', language)}
+      />
+
+      <MRow style={{ flexWrap: 'wrap' }}>
+        <T tone="label">{menuLabel('quantity', language)}</T>
+        <MButton label="\u2212" variant="secondary" disabled={quantity <= 1} onPress={() => setQuantity(value => Math.max(1, value - 1))} />
+        <T tone="heading">{numerals(quantity)}</T>
+        <MButton label="+" variant="secondary" disabled={quantity >= 99} onPress={() => setQuantity(value => Math.min(99, value + 1))} />
+      </MRow>
+
+      <MRow style={{ flexWrap: 'wrap' }}>
+        <T tone="label">{menuLabel('unitPrice', language)}</T>
+        <T>{money(unit, language)}</T>
+      </MRow>
+      <MRow style={{ flexWrap: 'wrap' }}>
+        <T tone="label">{menuLabel('total', language)}</T>
+        <T tone="heading">{money(total, language)}</T>
+      </MRow>
+
+      {validation.ok ? null : (
+        <T tone="caption" color={app.colors.danger}>{menuLabel('chooseRequired', language)}</T>
+      )}
+
+      <MRow style={{ flexWrap: 'wrap' }}>
+        <MButton
+          label={menuLabel('addToCart', language)}
+          disabled={!canAdd}
+          onPress={() => onAdd(normalizeSelections(dish, selections), notes, quantity)}
+        />
+        <MButton label={menuLabel('back', language)} variant="ghost" onPress={onCancel} />
+      </MRow>
+    </MCard>
+  );
+}
