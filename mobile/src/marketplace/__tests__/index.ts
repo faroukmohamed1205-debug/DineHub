@@ -16,6 +16,8 @@ import './menu.test';
 import './menu-cart.test';
 import './order-lines.test';
 import './orders.test';
+import './order-flow.test';
+import './favorites-ownership.test';
 import { run } from './harness';
 
 void run();
