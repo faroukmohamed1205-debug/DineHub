@@ -1,22 +1,40 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Image, Linking, View } from 'react-native';
-import { digits, menuCopy, money, type Branch, type Slot, type Table } from '../../api';
+import {
+  digits,
+  menuCopy,
+  money,
+  type Bilingual,
+  type Branch,
+  type DirectoryHours,
+  type DirectoryRating,
+  type DirectoryRestaurant,
+  type Slot,
+  type Table,
+} from '../../api';
 import { useRead } from '../../hooks';
 import {
+  WEEKDAYS,
   formatLocalDateTime,
+  hoursLabel,
   nextSlot,
+  pick,
   readAvailability,
+  readBranch,
   readCatalog,
+  readDirectoryDetail,
   readMenu,
   slotFromLocal,
+  weekdayIndex,
   type CatalogEntry,
 } from '../catalog';
+import { useCapabilities } from '../capabilities';
 import { useCopy } from '../copy';
 import { useFavorites } from '../favorites';
 import { Field } from '../Field';
 import { enabled } from '../flags';
-import { MBadge, MButton, MCard, MChip, MEmpty, MError, MLoading, MOffline, MRow, MRating, MSection, T } from '../kit';
-import type { MarketplaceNav } from '../nav';
+import { MBadge, MButton, MCard, MChip, MEmpty, MError, MLoading, MOffline, MPriceRange, MRow, MRating, MSection, T } from '../kit';
+import type { MarketplaceNav, RestaurantRef } from '../nav';
 import { useMarketplace } from '../provider';
 
 const NO_ENTRIES: CatalogEntry[] = [];
@@ -26,30 +44,58 @@ const NO_TABLES: Table[] = [];
 /**
  * The restaurant profile.
  *
- * Everything on this screen is served: the name, the branch addresses, the
- * deposit the branch charges, the tables the availability route returns for the
- * chosen window and the first dishes of the branch menu. Description, opening
- * hours, verified reviews and the cancellation policy have no endpoint, so each
- * one is gated by its flag and prints the honest "not served yet" line instead
- * of an invented value.
+ * With the directory served, the profile is GET /v1/directory/restaurants/{slug}:
+ * the bilingual name and description, the area, city and cuisine tags, the price
+ * band, the seven Monday-first opening intervals in the venue's own timezone, the
+ * openNow the server computed, the deposit, the logo and cover when they exist and
+ * the rating, which is null until verified-visit summaries exist and is then shown
+ * as served. The branch object for the booking flow comes from the public branch
+ * route, and the tables and menu from the existing tenant routes.
  *
- * The cover is a monogram block rather than a photograph because no image is
- * served for a restaurant; the only image the service has is the tenant logo,
- * and it is shown only when the catalog holds exactly one restaurant, where
- * that logo unambiguously belongs to it.
+ * A 404 on the detail route is genuinely ambiguous in this contract, because a
+ * disabled feature answers 404 after authorization too: the screen says the
+ * restaurant is not available and does not guess which of the two it was.
+ *
+ * Cancellation policy and reviews have no route, so both keep their flag and print
+ * the honest line rather than an invented policy or a synthesised rating.
  */
-export function RestaurantScreen({ restaurantId, nav }: { restaurantId: string; nav: MarketplaceNav }) {
-  const { app } = useMarketplace();
-  const { t, language, numerals, formatDate, formatTime } = useCopy();
+export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: MarketplaceNav }) {
+  const { app, language } = useMarketplace();
+  const { t, numerals, formatDate, formatTime } = useCopy();
+  const { features } = useCapabilities();
   const favorites = useFavorites();
+  const directory = enabled(features, 'directory');
+  const slug = 'slug' in target ? target.slug : undefined;
+  const requestedId = 'restaurantId' in target ? target.restaurantId : undefined;
 
-  const catalogLoad = useCallback((signal: AbortSignal) => readCatalog(signal), []);
+  const detailLoad = useCallback(
+    (signal: AbortSignal) => (directory && slug
+      ? readDirectoryDetail(slug, signal)
+      : Promise.resolve<DirectoryRestaurant | null>(null)),
+    [directory, slug],
+  );
+  const detail = useRead(detailLoad, 120000);
+
+  const catalogLoad = useCallback(
+    (signal: AbortSignal) => (!directory && requestedId ? readCatalog(signal) : Promise.resolve(NO_ENTRIES)),
+    [directory, requestedId],
+  );
   const catalog = useRead(catalogLoad, 60000);
-  const entries = catalog.data ?? NO_ENTRIES;
-  const entry = entries.find(item => item.restaurant.id === restaurantId);
-  const branches = entry ? entry.branches : NO_BRANCHES;
+  const entry = (catalog.data ?? NO_ENTRIES).find(item => item.restaurant.id === requestedId);
+
+  const branchLoad = useCallback(
+    (signal: AbortSignal) => (detail.data ? readBranch(detail.data.branchId, signal) : Promise.resolve<Branch | null>(null)),
+    [detail.data],
+  );
+  const branch = useRead(branchLoad, 120000);
+
+  const branches = useMemo<Branch[]>(() => {
+    if (directory) return branch.data ? [branch.data] : NO_BRANCHES;
+    return entry ? entry.branches : NO_BRANCHES;
+  }, [directory, branch.data, entry]);
+
   const [chosenBranchId, setChosenBranchId] = useState<string>();
-  const selected = branches.find(branch => branch.id === chosenBranchId) ?? branches[0];
+  const selected = branches.find(candidate => candidate.id === chosenBranchId) ?? branches[0];
 
   const [when, setWhen] = useState(() => formatLocalDateTime(nextSlot().startAt));
   const [party, setParty] = useState('2');
@@ -57,9 +103,9 @@ export function RestaurantScreen({ restaurantId, nav }: { restaurantId: string; 
   const [invalid, setInvalid] = useState<string>();
 
   const apply = () => {
-    const slot = slotFromLocal(when);
+    const next = slotFromLocal(when);
     const size = Number(digits(party).trim());
-    if (!slot || Date.parse(slot.startAt) <= Date.now()) {
+    if (!next || Date.parse(next.startAt) <= Date.now()) {
       setInvalid('explore.invalidWhen');
       return;
     }
@@ -68,7 +114,7 @@ export function RestaurantScreen({ restaurantId, nav }: { restaurantId: string; 
       return;
     }
     setInvalid(undefined);
-    setApplied({ slot, partySize: size });
+    setApplied({ slot: next, partySize: size });
   };
 
   const availabilityLoad = useCallback(
@@ -86,68 +132,110 @@ export function RestaurantScreen({ restaurantId, nav }: { restaurantId: string; 
   const menu = useRead(menuLoad, 60000);
   const preview = (menu.data ?? []).slice(0, 4);
 
-  if (!catalog.data && !catalog.error) return <MLoading />;
-  if (catalog.error) {
-    return catalog.code === 'NETWORK'
-      ? <MOffline onRetry={catalog.refresh} />
-      : <MError body={catalog.error} onRetry={catalog.refresh} />;
+  const source = directory ? detail : catalog;
+  const name: Bilingual | undefined = detail.data
+    ? detail.data.name
+    : entry
+      ? { ar: entry.restaurant.name, en: entry.restaurant.name }
+      : undefined;
+  const restaurantId = detail.data ? detail.data.restaurantId : requestedId;
+
+  if (!source.data && !source.error) return <MLoading />;
+  if (source.error) {
+    if (source.code === 'NETWORK') return <MOffline onRetry={source.refresh} />;
+    if (source.code === 'NOT_FOUND') {
+      return <MEmpty title={t('restaurant.notFound')} body={t('state.staleBody')} />;
+    }
+    return <MError body={source.error} onRetry={source.refresh} />;
   }
-  if (!entry) return <MEmpty title={t('restaurant.notFound')} body={t('explore.noResultsBody')} />;
+  if (!name) return <MEmpty title={t('restaurant.notFound')} body={t('state.staleBody')} />;
   if (!selected) return <MEmpty title={t('restaurant.noBranches')} body={t('explore.noResultsBody')} />;
 
-  const monogram = entry.restaurant.name.trim().slice(0, 1) || '\u00b7';
-  const favourite = favorites.has(entry.restaurant.id);
+  const hours: DirectoryHours[] | null = detail.data ? detail.data.hours : null;
+  const rating: DirectoryRating = detail.data ? detail.data.rating : null;
+  const priceRange = detail.data ? detail.data.priceRange : null;
+  const openNow = detail.data ? detail.data.openNow : null;
+  const depositPiastres = detail.data ? detail.data.depositPiastres : selected.depositPiastres;
+  const timeZone = detail.data?.timeZone ?? selected.timeZone;
+  const title = pick(name, language);
+  const monogram = title.trim().slice(0, 1) || '\u00b7';
+  const favourite = restaurantId ? favorites.has(restaurantId) : false;
   const mapUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(selected.address);
+  const today = weekdayIndex(timeZone);
+  const place = detail.data
+    ? [pick(detail.data.area, language), pick(detail.data.city, language)].filter(value => value.length > 0).join(' \u00b7 ')
+    : '';
 
   return (
     <View style={{ gap: app.spacing.lg }}>
       <MCard>
-        <View
-          accessible={false}
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={{
-            height: 140,
-            borderRadius: app.radius.lg,
-            backgroundColor: app.colors.surfaceAlt,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <T tone="display" color={app.colors.accent}>{monogram}</T>
-        </View>
+        {detail.data?.coverUrl ? (
+          <Image
+            accessibilityLabel={title}
+            source={{ uri: detail.data.coverUrl }}
+            style={{ height: 140, borderRadius: app.radius.lg, resizeMode: 'cover', backgroundColor: app.colors.surfaceAlt }}
+          />
+        ) : (
+          <View
+            accessible={false}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={{
+              height: 140,
+              borderRadius: app.radius.lg,
+              backgroundColor: app.colors.surfaceAlt,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <T tone="display" color={app.colors.accent}>{monogram}</T>
+          </View>
+        )}
 
         <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <MRow style={{ flexShrink: 1 }}>
-            {entries.length === 1 && app.logoUrl ? (
+            {detail.data?.logoUrl ? (
               <Image
-                accessibilityLabel={entry.restaurant.name}
-                source={{ uri: app.logoUrl }}
+                accessibilityLabel={title}
+                source={{ uri: detail.data.logoUrl }}
                 style={{ width: 48, height: 48, borderRadius: 24, resizeMode: 'contain' }}
               />
             ) : null}
-            <T tone="title">{entry.restaurant.name}</T>
+            <T tone="title">{title}</T>
           </MRow>
-          <MRating rating={null} />
+          <MRating rating={rating ? rating.average : null} reviews={rating?.count} />
         </MRow>
 
-        <MButton
-          label={favourite ? t('home.removeFavorite') : t('home.saveFavorite')}
-          variant="secondary"
-          onPress={() => favorites.toggle({ id: entry.restaurant.id, name: entry.restaurant.name })}
-        />
-        {favourite ? <T tone="caption" muted>{t('home.savedOnDevice')}</T> : null}
+        {detail.data?.description ? <T tone="caption" muted>{pick(detail.data.description, language)}</T> : null}
+        {place.length > 0 ? <T tone="caption" muted>{place}</T> : null}
+        <MRow style={{ flexWrap: 'wrap' }}>
+          <MPriceRange level={priceRange} />
+          {detail.data?.cuisine ? <MBadge label={pick(detail.data.cuisine, language)} /> : null}
+          {openNow === null ? null : (
+            <MBadge label={t(openNow ? 'card.openNow' : 'card.closedNow')} tone={openNow ? 'success' : 'neutral'} />
+          )}
+          {detail.data?.available === false ? <MBadge label={t('card.notBookable')} tone="warning" /> : null}
+        </MRow>
+
+        {restaurantId ? (
+          <MButton
+            label={favourite ? t('home.removeFavorite') : t('home.saveFavorite')}
+            variant="secondary"
+            onPress={() => { void favorites.toggle(restaurantId); }}
+          />
+        ) : null}
+        {favourite ? <T tone="caption" muted>{t('favorites.savedToAccount')}</T> : null}
 
         {branches.length > 1 ? (
           <>
             <T tone="label">{t('restaurant.chooseBranch')}</T>
             <MRow style={{ flexWrap: 'wrap' }}>
-              {branches.map(branch => (
+              {branches.map(candidate => (
                 <MChip
-                  key={branch.id}
-                  label={branch.name}
-                  selected={branch.id === selected.id}
-                  onPress={() => setChosenBranchId(branch.id)}
+                  key={candidate.id}
+                  label={candidate.name}
+                  selected={candidate.id === selected.id}
+                  onPress={() => setChosenBranchId(candidate.id)}
                 />
               ))}
             </MRow>
@@ -166,6 +254,29 @@ export function RestaurantScreen({ restaurantId, nav }: { restaurantId: string; 
           />
         ) : null}
       </MCard>
+
+      {hours ? (
+        <MCard>
+          <T tone="heading">{t('restaurant.hours')}</T>
+          {WEEKDAYS.map((day, index) => {
+            const interval = hours[index] ?? null;
+            return (
+              <MRow key={day.en} style={{ justifyContent: 'space-between' }}>
+                <T tone="caption" muted={index !== today}>
+                  {language === 'en' ? day.en : day.ar}
+                  {index === today ? ' \u00b7 ' + t('restaurant.today') : ''}
+                </T>
+                <T tone="caption" muted={index !== today}>{hoursLabel(interval, language)}</T>
+              </MRow>
+            );
+          })}
+        </MCard>
+      ) : (
+        <MCard>
+          <T tone="heading">{t('restaurant.hours')}</T>
+          <T tone="caption" muted>{t('restaurant.soonHours')}</T>
+        </MCard>
+      )}
 
       <MCard>
         <T tone="heading">{t('restaurant.tables')}</T>
@@ -191,7 +302,7 @@ export function RestaurantScreen({ restaurantId, nav }: { restaurantId: string; 
           <MChip label={t('explore.apply')} selected onPress={apply} />
         </MRow>
         <T tone="caption" muted>
-          {formatDate(applied.slot.startAt, selected.timeZone) + ' \u00b7 ' + formatTime(applied.slot.startAt, selected.timeZone)}
+          {formatDate(applied.slot.startAt, timeZone ?? undefined) + ' \u00b7 ' + formatTime(applied.slot.startAt, timeZone ?? undefined)}
         </T>
 
         {!availability.data && !availability.error ? <MLoading /> : null}
@@ -220,15 +331,16 @@ export function RestaurantScreen({ restaurantId, nav }: { restaurantId: string; 
 
       <MCard>
         <T tone="heading">{t('restaurant.depositPolicy')}</T>
-        <T>{selected.depositPiastres > 0 ? money(selected.depositPiastres, language) : t('restaurant.noDeposit')}</T>
+        <T>{depositPiastres > 0 ? money(depositPiastres, language) : t('restaurant.noDeposit')}</T>
       </MCard>
 
       <MCard>
         <T tone="heading">{t('restaurant.about')}</T>
-        {enabled('restaurantDescription') ? null : <T tone="caption" muted>{t('restaurant.soonDescription')}</T>}
-        {enabled('openingStatus') ? null : <T tone="caption" muted>{t('restaurant.soonHours')}</T>}
-        {enabled('cancellationPolicy') ? null : <T tone="caption" muted>{t('restaurant.soonCancellation')}</T>}
-        {enabled('reviews') ? null : <T tone="caption" muted>{t('restaurant.soonReviews')}</T>}
+        {detail.data?.description ? <T>{pick(detail.data.description, language)}</T> : (
+          <T tone="caption" muted>{t('restaurant.soonDescription')}</T>
+        )}
+        {enabled(features, 'cancellationPolicy') ? null : <T tone="caption" muted>{t('restaurant.soonCancellation')}</T>}
+        {rating ? null : <T tone="caption" muted>{t('restaurant.soonReviews')}</T>}
       </MCard>
 
       <MSection
