@@ -135,12 +135,47 @@ CREATE TABLE tables (
 );
 CREATE INDEX tables_by_tenant ON tables (tenant_id);
 
+-- The sections a printed menu is divided into. Each branch keeps its own list, in
+-- the order its menu is printed: a hotel's 21 pages do not divide the way a
+-- two-page restaurant menu does, so the sections belong to the branch rather than
+-- to the platform. `section` groups them for the guest app's navigation (food,
+-- drinks, dessert) and `pdf_page` is where the section starts in the printed
+-- menu, which is the first thing someone checking a price needs.
+--
+-- `slug` is the stable key a menu item points at. It is unique per branch, so the
+-- same word ("salads") can name a section in two different restaurants.
+CREATE TABLE menu_categories (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
+    branch_id uuid NOT NULL,
+    slug text NOT NULL CHECK (slug ~ '^[a-z][a-z0-9-]*$'),
+    name_ar text NOT NULL,
+    name_en text NOT NULL,
+    section text NOT NULL CHECK (section IN ('food', 'drinks', 'dessert')),
+    sort_order smallint NOT NULL DEFAULT 0,
+    pdf_page smallint CHECK (pdf_page IS NULL OR pdf_page > 0),
+    UNIQUE (tenant_id, id),
+    UNIQUE (tenant_id, branch_id, slug),
+    FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id)
+);
+CREATE INDEX menu_categories_by_branch ON menu_categories (tenant_id, branch_id);
+
 CREATE TABLE menu_items (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL DEFAULT current_tenant() REFERENCES tenants,
     branch_id uuid NOT NULL,
     name text NOT NULL,
     description text NOT NULL DEFAULT '',
+    -- The hotel prints every item twice, in Arabic and in English. Both are stored
+    -- so the guest app switches language without a second request, and so a price
+    -- checked against the printed menu reads the same words the guest does.
+    name_ar text NOT NULL DEFAULT '',
+    description_ar text NOT NULL DEFAULT '',
+    -- The printed section the item belongs to, as menu_categories.slug. It is a slug
+    -- rather than a foreign key on purpose: a menu row written by a test or an
+    -- integration that has no section yet must still insert, and renaming a section
+    -- must not cascade through the menu. 'other' is the honest answer for such a row.
+    category_slug text NOT NULL DEFAULT 'other' CHECK (category_slug ~ '^[a-z][a-z0-9-]*$'),
     -- The guest card shows a one-line tagline and a short story, in both languages.
     tagline_ar text NOT NULL DEFAULT '',
     tagline_en text NOT NULL DEFAULT '',
@@ -150,13 +185,37 @@ CREATE TABLE menu_items (
     -- Mood filters tag dishes, not only tables.
     mood_tags table_mood[] NOT NULL DEFAULT '{}',
     price_piastres piastres NOT NULL,
+    -- A drink the hotel prices by size carries its second price here; the cheapest
+    -- price is price_piastres and the dearest is this one. Neither is averaged,
+    -- rounded or dropped, and the size choices in choice_groups carry both prices so
+    -- the guest app can show the price of the size actually chosen.
+    price_max_piastres piastres CHECK (price_max_piastres IS NULL OR price_max_piastres >= price_piastres),
+    -- The choice groups the kitchen offers for one item: how a fish is cooked, which
+    -- sauce, which size. An array of groups, each with a bilingual label and its
+    -- choices, and a choice carries pricePiastres when picking it changes the price:
+    --   [{"id","labelEn","labelAr","required",
+    --     "choices":[{"id","labelEn","labelAr"}]}]
+    -- An array, never null, so a one-price item stores '[]' and the guest app has no
+    -- null to branch on.
+    choice_groups jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(choice_groups) = 'array'),
+    -- The operator's transcription of the printed menu flags the few items it could
+    -- not read with certainty. They are seeded and flagged rather than dropped or
+    -- guessed, and `review_note` says what the hotel still has to confirm.
+    needs_review boolean NOT NULL DEFAULT false,
+    review_note text,
+    -- The page of the printed menu the item came from, for a price check.
+    pdf_page smallint CHECK (pdf_page IS NULL OR pdf_page > 0),
     prep_minutes smallint NOT NULL DEFAULT 15 CHECK (prep_minutes BETWEEN 1 AND 240),
     available boolean NOT NULL DEFAULT true,
     UNIQUE (tenant_id, id),
-    FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id)
+    FOREIGN KEY (tenant_id, branch_id) REFERENCES branches (tenant_id, id),
+    -- A flagged item must say what needs confirming; an unflagged one must not.
+    CHECK (NOT needs_review OR review_note IS NOT NULL)
 );
 CREATE INDEX menu_items_by_branch ON menu_items (tenant_id, branch_id, id);
 CREATE INDEX menu_items_by_mood ON menu_items USING gin (mood_tags);
+-- The guest app groups the menu by section, so the read is led by the section.
+CREATE INDEX menu_items_by_category ON menu_items (tenant_id, branch_id, category_slug);
 
 CREATE TABLE staff (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -612,7 +671,7 @@ DO $$
 DECLARE owned text;
 BEGIN
     FOREACH owned IN ARRAY ARRAY[
-        'restaurants', 'branches', 'tables', 'menu_items', 'staff', 'sessions',
+        'restaurants', 'branches', 'tables', 'menu_categories', 'menu_items', 'staff', 'sessions',
         'refresh_tokens', 'customers', 'reservations', 'orders', 'order_items',
         'payments', 'deposit_methods', 'deposit_transfers',
         'wallet_events', 'wallet_actions', 'reservation_staff_actions',
