@@ -81,8 +81,16 @@ export async function failure(run: () => Promise<unknown>, message: string): Pro
   return fail(message + ' — the call resolved instead of failing');
 }
 
-/** Run every registered case in order and report. */
-export async function run(): Promise<void> {
+/**
+ * Run every registered case in order and report.
+ *
+ * A failed run rejects instead of setting an exit code: `mobile/` has no Node
+ * types, so `process` is only known through the Expo env vars, and reaching for
+ * `process.exitCode` here would not typecheck. Rejecting gives node the same
+ * non-zero exit through its unhandled rejection, which is what
+ * `npm run test:marketplace` reports.
+ */
+export async function run(): Promise<Result[]> {
   const results: Result[] = [];
   for (const item of cases) {
     try {
@@ -100,7 +108,7 @@ export async function run(): Promise<void> {
   console.log('');
   console.log((results.length - failed.length) + '/' + results.length + ' passed');
   if (failed.length > 0) {
-    console.error(failed.length + ' failed');
-    process.exitCode = 1;
+    throw new Error(failed.length + ' of ' + results.length + ' marketplace cases failed');
   }
+  return results;
 }
