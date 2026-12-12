@@ -94,6 +94,7 @@ class ContractRoute(APIRoute):
                     invalid("Query parameters must occur at most once.")
                 seen.add(key)
             allowed_query = {
+                "onboarding_list": {"after"},
                 "restaurants": {"limit", "cursor"},
                 "branches": {"limit", "cursor"},
                 "branch_tables": {"limit", "cursor"},
