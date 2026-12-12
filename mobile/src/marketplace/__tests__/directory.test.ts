@@ -29,7 +29,7 @@ const GOLDEN: DirectoryRestaurant = {
   rating: null,
 };
 
-const page = (items: DirectoryRestaurant[], total = items.length) => ({ items, page: 1, pageSize: 20, total });
+const page = <T>(items: T[], total = items.length) => ({ items, page: 1, pageSize: 20, total });
 
 test('an empty directory stays empty, never invented restaurants', async () => {
   const calls = stubFetch(jsonReply(page([])));
