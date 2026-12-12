@@ -12,6 +12,9 @@ import './strings.test';
 import './flags.test';
 import './directory.test';
 import './legacy-flows.test';
+import './menu.test';
+import './menu-cart.test';
+import './order-lines.test';
 import { run } from './harness';
 
 void run();
