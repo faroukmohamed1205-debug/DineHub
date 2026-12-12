@@ -96,6 +96,29 @@ whole item in one row, which is what the menu route already returns. An empty
 array rather than null means the client never branches on two shapes. A CHECK
 holds the column to a json array so a mistake cannot store an object.
 
+### A jsonb column is published as the JSON it holds, not as text
+
+Decision: `representation()` in `backend/core.py` decodes the columns named in
+`JSON_COLUMNS` (`{"choice_groups"}`) with `json.loads` when the driver hands them
+back as a string, so the menu route publishes `choiceGroups` as an array.
+
+Why: asyncpg returns a `jsonb` column as text and `representation()` only
+camelCases the keys, so the first version of this branch published
+`choiceGroups` as a JSON *string*. The backend test caught it
+(`TypeError: string indices must be integers, not 'str'`), and the cause is real:
+"store the choice groups so the guest app can render them" is not met by a string
+the client has to parse by hand.
+
+The allowlist is explicit rather than a pool-wide `jsonb` type codec because
+`branches.service_hours` is jsonb too and `book()` writes it with `json.dumps`. A
+codec would encode it twice on write and change what `service_hours.py` receives
+on read. Naming only `choice_groups` means no other route changes shape. The test
+was not weakened to match the old behaviour.
+
+Reversible: yes. Remove the entry from `JSON_COLUMNS`, or replace the whole thing
+with a codec once `service_hours` is written as a jsonb value rather than a
+pre-encoded string.
+
 ### needs_review: a boolean plus the note, and the item stays on the menu
 
 Decision: the 3 items the transcription doubts (cheese sambousek, meat
