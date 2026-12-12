@@ -44,6 +44,11 @@ Done on the branch:
 - `backend/Postgres.Dockerfile`: `db/seed` copied beside the seed script, so the
   container's first boot can resolve the includes.
 - `backend/repository.py`: `menu_categories` registered as a tenant-owned table.
+- `backend/core.py`: `representation()` decodes the columns named in
+  `JSON_COLUMNS`, so the menu route publishes `choiceGroups` as an array the
+  guest app can render instead of a JSON string it would have to parse by hand.
+  An explicit allowlist, not a pool-wide jsonb codec, because
+  `branches.service_hours` is jsonb and is written with `json.dumps`.
 - `tests/test_golden_jewel_menu.py` (new): 139 items, 17 sections, both languages
   on a known dish and on every item, 12 items with choice groups, the two drinks
   priced by size keeping both figures, no null or zero price, the 3 flagged items
@@ -54,13 +59,21 @@ Done on the branch:
   section and a positive price. `menu_categories` joins the tenant-table list.
 - `DECISIONS.md`: every judgement call written down (section naming, how a
   two-price drink is modelled, how the flag is represented, no foreign key on
-  the section slug, the 44-card copy assertion, the `\ir` split).
+  the section slug, the 44-card copy assertion, the `\ir` split, and why a jsonb
+  column is decoded on the way out).
+
+Verified by the checks on the pull request, not by a local run: on head
+`86e305db` all eight were green - Backend tests, Docker builds, Docker demo
+smoke, Staff web checks, Mobile app checks, Analyze python, Analyze
+javascript-typescript and CodeQL. Three failures were found and fixed on the way,
+each one from the failure text the job itself published rather than a guess: the
+`NULL`-typed second-price column in part 1, the sample's copy block that failed
+its `NOT NULL` check before `ON CONFLICT` could apply (now an `UPDATE`), and the
+`jsonb` column published as text.
 
 Left on this branch:
 
-- The checks on the pull request are the verification: the backend suite, the
-  migration step and the Docker demo smoke job all have to be green before this
-  is offered for merge. Nothing is merged into `release/candidate` or `main`.
+- Nothing is merged into `release/candidate` or `main`; that waits for Farouk.
 - Golden Jewel's identity (dark green and gold, the logo, Arabic/English
   switching in the guest app) is the other half of what Farouk asked for and is
   not in this branch.
