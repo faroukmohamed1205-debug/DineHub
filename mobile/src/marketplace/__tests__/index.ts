@@ -24,6 +24,12 @@ import './favorites-ownership.test';
 import './isolation.test';
 import './restaurant-switch.test';
 import './storefront.test';
+import './money-format.test';
+import './flags-matrix.test';
+import './appearance.test';
+import './nav-stack.test';
+import './session-recovery.test';
+import './order-retry.test';
 import { run } from './harness';
 
 void run();
