@@ -7,7 +7,7 @@ import { ApiError, deadline, list, request, type Branch, type Mood, type Reserva
 import { Detail, Tables, type Search } from './Discovery';
 import { Login } from './Login';
 import { CapabilitiesProvider, useCapabilities } from './marketplace/capabilities';
-import { useCopy } from './marketplace/copy';
+import { directionOf, useCopy } from './marketplace/copy';
 import { FavoritesProvider } from './marketplace/favorites';
 import { MButton, MEmpty, MLoading, T } from './marketplace/kit';
 import type { MarketplaceNav, RestaurantRef, Tab } from './marketplace/nav';
@@ -156,7 +156,7 @@ function useHoldRelease(token: string | undefined, onUnauthorized: () => void) {
 
 function useLayout() {
   const { app, language } = useMarketplace();
-  const direction = language === 'ar' ? 'rtl' : 'ltr';
+  const direction = directionOf(language);
   return useMemo(() => StyleSheet.create({
     root: { flex: 1, backgroundColor: app.colors.bg, direction },
     frame: { flex: 1, width: '100%', maxWidth: 620, alignSelf: 'center', direction },
@@ -377,7 +377,15 @@ function CustomerApp() {
         );
         break;
       case 'order': content = <OrderScreen slug={screen.slug} orderId={screen.orderId} token={token} />; break;
-      case 'storefront': content = <GuestMenu token={token} onBook={() => nav.openExplore()} />; break;
+      case 'storefront':
+        content = (
+          <GuestMenu
+            token={token}
+            onBook={() => nav.openExplore()}
+            onTrack={target => nav.openOrder(target)}
+          />
+        );
+        break;
       case 'tables':
         content = (
           <Tables branch={screen.branch} initial={screen.search}
