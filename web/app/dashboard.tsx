@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  api, ApiError, describe, money,
+  apiRoot, api, ApiError, describe, money,
   type Branch, type OrderStatus, type ReservationStatus, type Session,
 } from "../lib/api";
 
@@ -165,7 +165,7 @@ function Receipt({ url, token }: { url: string | null; token: string }) {
     if (!url || !url.startsWith("/")) return;
     const controller = new AbortController();
     let objectUrl = "";
-    fetch(`/api/dinehub${url}`, {
+    fetch(`${apiRoot()}${url.replace(/^\/v1/, "")}`, {
       headers: { Authorization: `Bearer ${token}` }, signal: controller.signal, cache: "no-store",
     }).then(response => {
       if (!response.ok) throw new Error(String(response.status));
