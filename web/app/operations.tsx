@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type ReactNode, type FormEvent } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   api,
   all,
@@ -16,7 +16,7 @@ import { Dashboard } from "./dashboard";
 import { Catalogue } from "./catalogue";
 
 type Location = Branch & { restaurantId: string; address: string };
-type Config = Location & {
+type Config = Branch & { address: string } & {
   revision: number;
   profile: Profile | null;
   published: boolean | null;
@@ -87,7 +87,7 @@ const week = [
   "Sunday",
 ];
 
-import { Edit,Field,Select,num,str,useText } from "./fields";
+import { Edit, Field, Select, num, str, useText } from "./fields";
 function Hours({ schedule }: { schedule?: ServiceHours }) {
   const t = useText();
   return (
@@ -418,14 +418,14 @@ export function Operations({
               }
             }}
           >
-            {t(sections[k][0],sections[k][1])}
+            {t(sections[k][0], sections[k][1])}
           </button>
         ))}
       </nav>
       <div className="min-w-0 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold brand">
-            {t(sections[section][0],sections[section][1])}
+            {t(sections[section][0], sections[section][1])}
           </h1>
           <div className="flex gap-2">
             {data && (

@@ -1,15 +1,7 @@
 import { useState, useEffect } from "react";
 import { all, api, money } from "../lib/api";
 import { useTenantTheme } from "../lib/theme";
-import {
-  Field,
-  Select,
-  Edit,
-  str,
-  num,
-  useText,
-  
-} from "./fields";
+import { Field, Select, Edit, str, num, useText } from "./fields";
 
 type Category = {
   slug: string;
@@ -503,4 +495,4 @@ export function Catalogue({
   );
 }
 
-import type {Save} from "./operations";
+import type { Save } from "./operations";

@@ -1,5 +1,5 @@
 import type { ReactNode, FormEvent } from "react";
-import {useTenantTheme} from "../lib/theme";
+import { useTenantTheme } from "../lib/theme";
 export function useText() {
   const { language } = useTenantTheme();
   return (ar: string, en: string) => (language === "ar" ? ar : en);
