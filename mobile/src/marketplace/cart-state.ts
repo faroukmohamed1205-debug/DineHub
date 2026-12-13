@@ -1,6 +1,7 @@
 import type { Selections } from './menu';
 import {
   addVariant,
+  editVariant,
   emptyVariantCart,
   removeVariant,
   setVariantQuantity,
@@ -19,6 +20,7 @@ import {
 export type CartAction =
   | { type: 'add'; branchId: string; menuItemId: string; selections: Selections; notes: string; quantity: number }
   | { type: 'setQuantity'; key: string; quantity: number }
+  | { type: 'edit'; key: string; menuItemId: string; selections: Selections; notes: string; quantity?: number }
   | { type: 'remove'; key: string }
   | { type: 'switchRestaurant'; branchId: string }
   | { type: 'clear' };
@@ -42,6 +44,17 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
     }
     case 'setQuantity':
       return { cart: setVariantQuantity(state.cart, action.key, action.quantity), rejected: false };
+    case 'edit': {
+      const result = editVariant(
+        state.cart,
+        action.key,
+        action.menuItemId,
+        action.selections,
+        action.notes,
+        action.quantity,
+      );
+      return { cart: result.cart, rejected: result.rejected };
+    }
     case 'remove':
       return { cart: removeVariant(state.cart, action.key), rejected: false };
     case 'switchRestaurant':

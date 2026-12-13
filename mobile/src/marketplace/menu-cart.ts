@@ -78,6 +78,54 @@ export function removeVariant(cart: VariantCart, key: string): VariantCart {
   return { branchId: cart.branchId, lines: cart.lines.filter(line => line.key !== key) };
 }
 
+/**
+ * What editing a line produced.
+ *
+ * `merged` says the edited line joined a variant the cart already held, so two
+ * lines became one: the order can never carry the same variant twice. `rejected`
+ * says the line asked for is not in the cart at all — nothing is invented.
+ */
+export type VariantEditResult = { cart: VariantCart; merged: boolean; rejected: boolean };
+
+/**
+ * Change one line's options and notes, keeping its quantity unless another one is
+ * given.
+ *
+ * The line is re-keyed in place, because its identity is the dish plus its
+ * normalized selections plus its notes. When the new identity is a variant the
+ * cart already holds, the two are merged: the quantity of the edited line is
+ * added to the line that already exists and the edited line goes away, so the
+ * same variant never sits in the cart twice. A key that is not in the cart is
+ * refused rather than created.
+ */
+export function editVariant(
+  cart: VariantCart,
+  key: string,
+  menuItemId: string,
+  selections: Selections,
+  notes: string,
+  quantity?: number,
+): VariantEditResult {
+  const target = cart.lines.find(line => line.key === key);
+  if (!target) return { cart, merged: false, rejected: true };
+  const clean = notes.trim();
+  const nextKey = variantKey(menuItemId, selections, clean);
+  const kept = Math.min(99, Math.max(1, Math.trunc(quantity === undefined ? target.quantity : quantity)));
+  const survivor = cart.lines.find(line => line.key === nextKey && line.key !== key);
+  if (survivor) {
+    const lines = cart.lines
+      .filter(line => line.key !== key)
+      .map(line => (line.key === nextKey
+        ? { ...line, quantity: Math.min(99, line.quantity + kept) }
+        : line));
+    return { cart: { branchId: cart.branchId, lines }, merged: true, rejected: false };
+  }
+  const lines = cart.lines.map(line => (line.key === key
+    ? { key: nextKey, menuItemId, quantity: kept, selections, notes: clean }
+    : line));
+  return { cart: { branchId: cart.branchId, lines }, merged: false, rejected: false };
+}
+
 /** Switching restaurant drops the previous restaurant's lines. */
 export function switchVariantRestaurant(cart: VariantCart, branchId: string): VariantCart {
   if (cart.branchId === branchId) return cart;

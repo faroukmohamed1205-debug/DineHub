@@ -13,12 +13,31 @@ import type { Language } from '../theme';
 type Entry = { ar: string; en: string };
 
 const ORDER_COPY: Record<string, Entry> = {
+  // The storefront: the customer's own menu entry point.
+  'storefront.title': { ar: 'منيو المطعم', en: 'Restaurant menu' },
+  'storefront.unavailable': {
+    ar: 'الطلب المباشر من هنا مش متاح دلوقتي. اختار مطعم من الاستكشاف.',
+    en: 'Direct ordering is not available here right now. Pick a restaurant from Explore.',
+  },
+  'storefront.empty': {
+    ar: 'مفيش مطعم متاح للطلب دلوقتي.',
+    en: 'No restaurant is available for ordering right now.',
+  },
+
   // The menu read itself.
   'menu.incomplete': {
     ar: 'جزء من المنيو ملقيناش نقراه. اللي ظاهر متاح للحجز والطلب.',
     en: 'Part of the menu could not be read. What is shown can still be ordered.',
   },
   'menu.retry': { ar: 'اقرأ المنيو تاني', en: 'Read the menu again' },
+
+  // The mood filter the storefront has always had, over the served mood tags.
+  'mood.filter': { ar: 'فلتر المزاج', en: 'Filter by mood' },
+  'mood.all': { ar: 'الكل', en: 'All' },
+  'mood.none': {
+    ar: 'مفيش أصناف متاحة للمزاج ده دلوقتي.',
+    en: 'No items are available for this mood right now.',
+  },
 
   // Choice groups.
   'group.chooseOne': { ar: 'اختار واحد', en: 'Choose one' },
@@ -28,6 +47,7 @@ const ORDER_COPY: Record<string, Entry> = {
 
   // The item sheet.
   'item.added': { ar: 'اتضاف للسلة', en: 'Added to the cart' },
+  'item.updated': { ar: 'اتحدّث في السلة', en: 'Updated in the cart' },
   'item.edit': { ar: 'عدّل الصنف', en: 'Edit the item' },
   'item.save': { ar: 'حدّث السلة', en: 'Update the cart' },
 
@@ -65,6 +85,12 @@ const ORDER_COPY: Record<string, Entry> = {
   'cart.soldOutRemoved': {
     ar: 'شيلنا {count} صنف خلص من السلة.',
     en: 'Removed {count} sold-out item(s) from the cart.',
+  },
+
+  // Favourites: a guest list is keyed by the restaurant the directory serves.
+  'favorites.needListing': {
+    ar: 'سجّل دخول أو افتح المطعم من الاستكشاف عشان تحفظه في المفضلة.',
+    en: 'Sign in, or open the restaurant from Explore, to save it to favorites.',
   },
 
   // Refusals the order route documents.

@@ -49,6 +49,13 @@ export type MenuDish = {
   choiceGroups: MenuChoiceGroup[];
   imageUrl?: string | null;
   soldOutUntil?: string | null;
+  /**
+   * The moods a row is tagged with, when the route serves them. Optional because
+   * the choice-group projection does not have to carry them: the storefront's
+   * mood filter only appears when at least one served dish really has a tag, and
+   * nothing is invented for a row that serves none.
+   */
+  moodTags?: string[] | null;
 };
 
 /** group id -> selected choice ids. Omitted entirely for a plain item. */

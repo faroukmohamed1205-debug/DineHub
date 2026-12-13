@@ -66,6 +66,22 @@ export function keysToClearOnLogout(accountId: string | null | undefined): strin
 }
 
 /**
+ * The row a signed-out customer's tap would save, or null when there is nothing
+ * to store.
+ *
+ * A guest list is keyed by the restaurant the directory serves, so a target that
+ * carries no slug cannot be saved at all. Saying that here — instead of letting
+ * the caller drop the tap on the floor — is what lets the screen tell the
+ * customer to open the restaurant from the directory, and is what keeps a
+ * half-written row out of the device list.
+ */
+export function guestFavorite(restaurantId: string, slug?: string | null): StoredFavorite | null {
+  const clean = (slug ?? '').trim();
+  if (clean.length === 0) return null;
+  return { restaurantId, slug: clean };
+}
+
+/**
  * The legacy device entries that may be offered to this customer.
  *
  * Nothing is adopted without a signed-in account, and nothing is adopted that

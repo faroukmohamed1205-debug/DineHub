@@ -36,6 +36,10 @@ import { useMarketplace } from './provider';
  * A group still missing a required choice says so on its own line, so a long
  * sheet with several groups points at the one that is not answered yet.
  *
+ * The same sheet edits an existing cart line: `initial` prefills the selection,
+ * the notes and the quantity it already had, and `submitLabel` says what the
+ * button does, so an edit can never silently drop what the customer chose.
+ *
  * Only the kit, Field, useCopy and useMarketplace APIs the rest of the app
  * already uses are used here, so the file typechecks against the real design
  * system rather than against an assumed one.
@@ -44,16 +48,23 @@ export function ItemCustomization({
   dish,
   onCancel,
   onAdd,
+  initial,
+  submitLabel,
 }: {
   dish: MenuDish;
   onCancel: () => void;
   onAdd: (selections: Selections, notes: string, quantity: number) => void;
+  /** Prefill for editing a line the cart already holds. */
+  initial?: { selections: Selections; notes: string; quantity: number };
+  /** Overrides the submit button's label, e.g. when the sheet edits a line. */
+  submitLabel?: string;
 }) {
   const { app } = useMarketplace();
   const { language } = useCopy();
-  const [selections, setSelections] = useState<Selections>({});
-  const [notes, setNotes] = useState('');
-  const [quantity, setQuantity] = useState(1);
+  const [selections, setSelections] = useState<Selections>(() => (initial ? initial.selections : {}));
+  const [notes, setNotes] = useState(() => (initial ? initial.notes : ''));
+  const [quantity, setQuantity] = useState(() =>
+    initial ? Math.min(99, Math.max(1, Math.trunc(initial.quantity))) : 1);
 
   const validation = validateSelections(dish, selections);
   const unit = unitPrice(dish, selections);
@@ -178,7 +189,7 @@ export function ItemCustomization({
 
       <MRow style={{ flexWrap: 'wrap' }}>
         <MButton
-          label={menuLabel('addToCart', language)}
+          label={submitLabel ?? menuLabel('addToCart', language)}
           disabled={!canAdd}
           onPress={() => onAdd(normalizeSelections(dish, selections), notes, quantity)}
         />

@@ -1,3 +1,4 @@
+import type { OrderStatus } from '../api';
 import type { Language } from '../theme';
 
 /**
@@ -39,6 +40,20 @@ export type OrderLine = {
   additionalPiastres?: number;
   selectedOptions?: OrderLineOption[];
 };
+
+/** The statuses this app localises, in the contract's own words. */
+const ORDER_STATUSES: OrderStatus[] = ['placed', 'preparing', 'ready', 'served', 'cancelled'];
+
+/**
+ * True when a served line status is one this app has a sentence for.
+ *
+ * A row can carry a status a newer service introduced, and an unknown value is
+ * printed exactly as served instead of being mapped to a sentence it does not
+ * mean. The check is a real membership test, so no cast is involved.
+ */
+export function isOrderLineStatus(value: string): value is OrderStatus {
+  return ORDER_STATUSES.some(status => status === value);
+}
 
 /**
  * A stable key for rendering and for tracking one line independently: the

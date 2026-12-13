@@ -154,6 +154,14 @@ const en: Record<string, string> = {
 
 export const marketplaceCopy: Record<Language, Record<string, string>> = { ar, en };
 
+/**
+ * The writing direction of a language.
+ *
+ * The layout asks this instead of testing for 'ar' itself, so the RTL/LTR rule
+ * has one home and can be tested without a renderer.
+ */
+export const directionOf = (language: Language): 'rtl' | 'ltr' => (language === 'ar' ? 'rtl' : 'ltr');
+
 export type Copy = Omit<I18nValue, 't' | 'formatDate' | 'formatTime'> & {
   t: Translate;
   /** Date in the language's own format, in the branch's timezone when known. */
