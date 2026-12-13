@@ -1,13 +1,13 @@
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Image, View } from 'react-native';
-import { ApiError, money, type MarketplaceBooking } from '../../api';
+import { ApiError, money, moods, type MarketplaceBooking, type Mood } from '../../api';
 import { readBookings } from '../accounts';
 import { useCapabilities } from '../capabilities';
 import { cartReducer, initialCartState } from '../cart-state';
 import { useCopy } from '../copy';
 import { ItemCustomization } from '../ItemCustomization';
-import { MBadge, MButton, MCard, MEmpty, MError, MLoading, MOffline, MRow, T } from '../kit';
+import { MBadge, MButton, MCard, MChip, MEmpty, MError, MLoading, MOffline, MRow, T } from '../kit';
 import { lineTotal, menuLabel, optionLabels, unitPrice, type MenuDish, type Selections } from '../menu';
 import { previewTotal, variantCount } from '../menu-cart';
 import { menuText } from '../menu-copy';
@@ -18,6 +18,20 @@ import { useMarketplace } from '../provider';
 import { isStaleResponse, paymentFor, restaurantKey, switchTo } from '../restaurant-switch';
 
 const NO_DISHES: MenuDish[] = [];
+
+/**
+ * The mood chips' labels. The Arabic ones are the mood names the API already
+ * carries; the English ones are this file's, because the service only serves the
+ * Arabic label and a chip must never print an untranslated key.
+ */
+const MOOD_KEYS: Mood[] = ['quiet', 'family', 'friends', 'window', 'study'];
+const MOOD_LABELS: Record<Mood, { ar: string; en: string }> = {
+  quiet: { ar: moods.quiet, en: 'Quiet' },
+  family: { ar: moods.family, en: 'Family' },
+  friends: { ar: moods.friends, en: 'Friends' },
+  window: { ar: moods.window, en: 'Window' },
+  study: { ar: moods.study, en: 'Study' },
+};
 
 type Read = {
   /** The restaurant key this menu was read for. */
@@ -47,6 +61,16 @@ type Notice = { key: string; count: number };
  * `cart-state.ts`, so switching restaurant empties it and a foreign branch is
  * refused rather than merged.
  *
+ * A line is edited through the same sheet that added it: `editing` holds the key
+ * of the line being changed, the sheet opens prefilled with its options, notes
+ * and quantity, and the submit action re-keys the line in place — merging into an
+ * identical variant the cart already holds rather than keeping the same variant
+ * twice.
+ *
+ * `moodFilter` is the storefront's own mood chips, over the mood tags the served
+ * rows carry: the chips only appear when at least one row really has a tag, and
+ * nothing is invented for a row that serves none.
+ *
  * The send action goes through `sendCartOrder`, which owns the Idempotency-Key:
  * a failed attempt keeps its key, so pressing send again replays it and the
  * service either returns the order it already placed or places exactly one. A
@@ -59,12 +83,15 @@ export function OrderableMenu({
   branchName,
   token,
   onTrack,
+  moodFilter = false,
 }: {
   slug: string;
   branchId: string;
   branchName: string;
   token?: string;
   onTrack: (orderId: string) => void;
+  /** Show the mood chips over the served mood tags, when any row carries one. */
+  moodFilter?: boolean;
 }) {
   const { app } = useMarketplace();
   const { t, language } = useCopy();
@@ -79,6 +106,9 @@ export function OrderableMenu({
   const [problem, setProblem] = useState<'network' | 'other' | null>(null);
   const [version, setVersion] = useState(0);
   const [sheet, setSheet] = useState<MenuDish | undefined>(undefined);
+  /** The key of the cart line the open sheet is editing, when it is editing one. */
+  const [editing, setEditing] = useState<string | undefined>(undefined);
+  const [mood, setMood] = useState<Mood | undefined>(undefined);
   const [state, dispatch] = useReducer(cartReducer, initialCartState);
   const [notice, setNotice] = useState<Notice | undefined>(undefined);
   const [sending, setSending] = useState(false);
@@ -134,6 +164,12 @@ export function OrderableMenu({
   const current = read !== null && read.key === activeKey ? read : null;
   const dishes = current === null ? NO_DISHES : current.dishes;
   const incomplete = current !== null && current.error !== undefined;
+
+  // The mood chips only exist when a served row really carries a tag.
+  const tagged = dishes.some(dish => (dish.moodTags ?? []).length > 0);
+  const visible = mood === undefined
+    ? dishes
+    : dishes.filter(dish => (dish.moodTags ?? []).indexOf(mood) >= 0);
 
   const byId = useMemo(() => {
     const map: Record<string, MenuDish> = {};
@@ -195,10 +231,24 @@ export function OrderableMenu({
     ? null
     : menuText(notice.key, language).replace('{count}', String(notice.count));
 
+  const closeSheet = () => {
+    setSheet(undefined);
+    setEditing(undefined);
+  };
+
   const add = (dish: MenuDish) => (selections: Selections, notes: string, quantity: number) => {
     dispatch({ type: 'add', branchId, menuItemId: dish.id, selections, notes, quantity });
-    setSheet(undefined);
+    closeSheet();
     setNotice({ key: 'item.added', count: 0 });
+  };
+
+  // The edit path keeps the line's own quantity and re-keys it in place; the
+  // reducer merges it into an identical variant the cart already holds.
+  const editLine = (dish: MenuDish) => (selections: Selections, notes: string, quantity: number) => {
+    if (editing === undefined) return;
+    dispatch({ type: 'edit', key: editing, menuItemId: dish.id, selections, notes, quantity });
+    closeSheet();
+    setNotice({ key: 'item.updated', count: 0 });
   };
 
   const send = () => {
@@ -238,8 +288,20 @@ export function OrderableMenu({
   }
 
   if (sheet) {
+    const line = editing === undefined
+      ? undefined
+      : state.cart.lines.find(candidate => candidate.key === editing);
+    const initial = line && line.menuItemId === sheet.id
+      ? { selections: line.selections, notes: line.notes, quantity: line.quantity }
+      : undefined;
     return (
-      <ItemCustomization dish={sheet} onCancel={() => setSheet(undefined)} onAdd={add(sheet)} />
+      <ItemCustomization
+        dish={sheet}
+        initial={initial}
+        submitLabel={initial ? menuText('item.save', language) : undefined}
+        onCancel={closeSheet}
+        onAdd={initial ? editLine(sheet) : add(sheet)}
+      />
     );
   }
 
@@ -247,6 +309,27 @@ export function OrderableMenu({
     <View style={{ gap: app.spacing.md }}>
       <T tone="title">{t('restaurant.menu')}</T>
       <T tone="caption" muted>{branchName}</T>
+
+      {moodFilter && tagged ? (
+        <MCard>
+          <T tone="heading">{menuText('mood.filter', language)}</T>
+          <MRow style={{ flexWrap: 'wrap' }}>
+            <MChip
+              label={menuText('mood.all', language)}
+              selected={mood === undefined}
+              onPress={() => setMood(undefined)}
+            />
+            {MOOD_KEYS.map(key => (
+              <MChip
+                key={key}
+                label={language === 'en' ? MOOD_LABELS[key].en : MOOD_LABELS[key].ar}
+                selected={mood === key}
+                onPress={() => setMood(key)}
+              />
+            ))}
+          </MRow>
+        </MCard>
+      ) : null}
 
       {incomplete ? (
         <MCard>
@@ -256,8 +339,11 @@ export function OrderableMenu({
       ) : null}
 
       {dishes.length === 0 ? <MEmpty title={t('menu.empty')} body={t('explore.noResultsBody')} /> : null}
+      {dishes.length > 0 && visible.length === 0
+        ? <MEmpty title={menuText('mood.none', language)} />
+        : null}
 
-      {dishes.map(dish => {
+      {visible.map(dish => {
         const name = language === 'en' ? dish.name : dish.nameAr;
         const description = language === 'en' ? dish.description : dish.descriptionAr;
         const soldOut = isSoldOut(dish);
@@ -323,6 +409,17 @@ export function OrderableMenu({
                   disabled={line.quantity >= 99}
                   onPress={() => dispatch({ type: 'setQuantity', key: line.key, quantity: line.quantity + 1 })}
                 />
+                {dish === undefined ? null : (
+                  <MButton
+                    label={menuText('cart.edit', language)}
+                    variant="ghost"
+                    onPress={() => {
+                      if (dish === undefined) return;
+                      setEditing(line.key);
+                      setSheet(dish);
+                    }}
+                  />
+                )}
                 <MButton
                   label={menuText('cart.remove', language)}
                   variant="ghost"

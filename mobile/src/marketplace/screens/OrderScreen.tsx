@@ -5,7 +5,7 @@ import { useRead } from '../../hooks';
 import { useCopy } from '../copy';
 import { MBadge, MCard, MEmpty, MError, MLoading, MOffline, MRow, T } from '../kit';
 import { menuText } from '../menu-copy';
-import { lineKey, lineName, lineNote, lineOptionGroups, lineTotal } from '../order-lines';
+import { isOrderLineStatus, lineKey, lineName, lineNote, lineOptionGroups, lineTotal } from '../order-lines';
 import { readOrder, type ServedOrder } from '../orders';
 import { useMarketplace } from '../provider';
 import { orderStatusKey, orderStatusTone } from '../reservations';
@@ -21,6 +21,10 @@ import { orderStatusKey, orderStatusTone } from '../reservations';
  * and the price it was bought at — so a line is tracked independently and a
  * pre-migration row still shows its stored name and price without invented
  * options. A 404 is reported as the honest "not on this account" line.
+ *
+ * A line's preparation status is localised when it is one of the statuses this
+ * app has a sentence for, and printed exactly as served when it is not: a value
+ * from a newer service is never mapped to a sentence it does not mean.
  */
 export function OrderScreen({
   slug,
@@ -101,7 +105,9 @@ export function OrderScreen({
             </MRow>
             <MRow style={{ justifyContent: 'space-between' }}>
               <T tone="caption" muted>{menuText('track.lineStatus', language)}</T>
-              <T tone="caption" muted>{line.status}</T>
+              <T tone="caption" muted>
+                {isOrderLineStatus(line.status) ? t(orderStatusKey[line.status]) : line.status}
+              </T>
             </MRow>
             <T tone="caption" muted>{String(line.quantity)}</T>
             {groups.map(group => (

@@ -12,7 +12,7 @@ import {
   type LegacyFavorite,
   type StoredFavorite,
 } from './favorites-store';
-import { isGuestKey, keysToClearOnLogout, storageKeyFor } from './favorites-ownership';
+import { guestFavorite, isGuestKey, keysToClearOnLogout, storageKeyFor } from './favorites-ownership';
 
 export type FavoritesMode = 'server' | 'checking' | 'unavailable' | 'signed-out';
 
@@ -131,10 +131,18 @@ export function FavoritesProvider({ token, accountId, features, children }: Prop
   const toggle = useCallback(async (restaurantId: string, slug?: string) => {
     if (guest) {
       const saved = items.some(item => item.restaurantId === restaurantId);
-      if (!saved && !slug) return;
-      const next = saved
-        ? items.filter(item => item.restaurantId !== restaurantId)
-        : [...items, { restaurantId, slug: slug === undefined ? '' : slug }];
+      if (saved) {
+        const next = items.filter(item => item.restaurantId !== restaurantId);
+        setItems(next);
+        await writePreference(key, serializeFavorites(next)).catch(() => undefined);
+        return;
+      }
+      // A guest row is keyed by the restaurant the directory serves, so a target
+      // with no slug has nothing to store: the screen says so instead of the tap
+      // vanishing silently.
+      const entry = guestFavorite(restaurantId, slug);
+      if (entry === null) return;
+      const next = [...items, entry];
       setItems(next);
       await writePreference(key, serializeFavorites(next)).catch(() => undefined);
       return;
