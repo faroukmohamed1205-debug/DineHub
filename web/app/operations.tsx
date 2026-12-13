@@ -308,6 +308,8 @@ export function Operations({
   }>();
   const path = root + "/" + id;
   const floor = role === "manager" && id === session.principal.branchId;
+  const floorView =
+    floor && ["overview", "reservations", "kitchen"].includes(section);
   const items = (Object.keys(sections) as Section[])
     .filter((k) => owner || !["deposit", "settings", "staff"].includes(k))
     .filter((k) => floor || !["reservations", "kitchen"].includes(k));
@@ -423,41 +425,43 @@ export function Operations({
         ))}
       </nav>
       <div className="min-w-0 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl font-bold brand">
-            {t(sections[section][0], sections[section][1])}
-          </h1>
-          <div className="flex gap-2">
-            {data && (
-              <select
-                className="field"
-                aria-label={t("الفرع", "Branch")}
+        {(!floorView || !!error) && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-2xl font-bold brand">
+              {t(sections[section][0], sections[section][1])}
+            </h1>
+            <div className="flex gap-2">
+              {data && (
+                <select
+                  className="field"
+                  aria-label={t("الفرع", "Branch")}
+                  disabled={busy}
+                  value={id}
+                  onChange={(e) => {
+                    reset();
+                    choose(e.target.value);
+                  }}
+                >
+                  {data.branches.map((b) => (
+                    <option value={b.id} key={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                className="secondary"
                 disabled={busy}
-                value={id}
-                onChange={(e) => {
-                  reset();
-                  choose(e.target.value);
+                onClick={() => {
+                  notify("");
+                  reload((i) => i + 1);
                 }}
               >
-                {data.branches.map((b) => (
-                  <option value={b.id} key={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => {
-                notify("");
-                reload((i) => i + 1);
-              }}
-            >
-              {t("تحديث", "Refresh")}
-            </button>
+                {t("تحديث", "Refresh")}
+              </button>
+            </div>
           </div>
-        </div>
+        )}
         {error && (
           <p role="alert" className="notice">
             {error}

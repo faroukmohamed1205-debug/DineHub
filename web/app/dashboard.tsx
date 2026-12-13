@@ -197,7 +197,7 @@ function Tile({ label, value }: { label: string; value: number }) {
   const {tr,locale,language}=useLabels();
   return (
     <div className="rounded-xl border border-line bg-panel p-4">
-      <p className="text-sm text-muted">{tr(label)}</p>
+      <p className="text-sm text-muted">{label}</p>
       <p className="mt-1 text-2xl font-bold brand">{value.toLocaleString(locale)}</p>
     </div>
   );
@@ -278,7 +278,7 @@ export function Dashboard({ session, branch, onExpired }: { session: Session; br
               onChange={event => { setSnapshot(undefined); setChosen(event.target.value); }}
             />
           </label>
-          {chosen && <button className="secondary" onClick={() => setChosen("")}>{tr("اليوم الحالي")}</button>}
+          {chosen && <button className="secondary" onClick={() => { setSnapshot(undefined); setChosen(""); }}>{tr("اليوم الحالي")}</button>}
           <button className="secondary" onClick={() => setTick(value => value + 1)}>{tr("تحديث")}</button>
         </div>
       </div>
@@ -404,7 +404,7 @@ export function Dashboard({ session, branch, onExpired }: { session: Session; br
                   {row.preparationEtaAt && <> · {tr("متوقع")} {time.format(new Date(row.preparationEtaAt))}</>}
                 </p>
               </div>
-              <Chip colors={orderChips[row.status]}>{tr(orderLabels[row.status])}</Chip>
+              <Chip colors={orderChips[row.status]}>{orderLabels[row.status]}</Chip>
             </article>
           ))}
         </div>
@@ -426,7 +426,7 @@ export function Dashboard({ session, branch, onExpired }: { session: Session; br
                 </p>
                 <p className="text-sm text-muted">
                   {row.partySize.toLocaleString(locale)} {tr("ضيوف ·")} <bdi>{row.customerPhone ?? tr("دون حجز")}</bdi>
-                  {row.noShow && tr(" · لم يحضر")}
+                  {row.noShow && " · " + tr("لم يحضر")}
                 </p>
                 <p className="text-sm">{tr("العربون:")} <bdi>{money(row.depositPiastres,language)}</bdi>
                   {row.depositTransfer && <> · {tr(depositLabels[row.depositTransfer.status])}</>}

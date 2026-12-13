@@ -413,7 +413,7 @@ export function Reception({ session, branch, onExpired }: { session: Session; br
                 <p className="font-bold">{tr("طاولة")} <bdi>{tableName(row.tableId)}</bdi> · {time.format(new Date(row.slot.startAt))}</p>
                 <p className="text-sm text-muted">{row.noShow ? tr("لم يحضر") : tr(reservationLabels[row.status])} · {row.partySize.toLocaleString(locale)} {tr("ضيوف ·")} <bdi>{row.customerPhone ?? tr("دون حجز")}</bdi></p>
                 {overrun(row) && <p className="font-bold">{tr("تجاوز وقت الجلسة · كانت تنتهي")} {time.format(new Date(row.extendedUntil ?? row.slot.endAt))}
-                  {snapshot?.reservations.some(other => other.id !== row.id && other.tableId === row.tableId && other.status === "confirmed") && tr(" · يوجد حجز تالي متأثر")}
+                  {snapshot?.reservations.some(other => other.id !== row.id && other.tableId === row.tableId && other.status === "confirmed") && " · " + tr("يوجد حجز تالي متأثر")}
                 </p>}
                 {blocked(row) && <p className="font-bold">{tr("الحجز متأثر: المجموعة السابقة ما زالت على الطاولة")}</p>}
                 {row.status === "seated" && row.releasedAt && <p className="font-bold">{tr("الطاولة اتفرغت · الحساب مفتوح لحد التسوية")}</p>}
