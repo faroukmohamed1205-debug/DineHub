@@ -355,7 +355,7 @@ export function Operations({
         if (!signal.aborted) problem(e);
       });
     return () => controller.abort();
-  }, [token, path, version, section, editor, owner]);
+  }, [path, version, section, editor, owner]);
   if (!editor) return children;
   const c = data?.config;
   const save: Save = async (url, method, body) => {

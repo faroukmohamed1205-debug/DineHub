@@ -349,9 +349,9 @@ export function Catalogue({
         if (!signal.aborted) problem(e);
       });
     return () => c.abort();
-  }, [branch, token, categoriesOnly]);
+  }, [branch, categoriesOnly]);
   useEffect(() => {
-    if (!selected || selected === "new" || categoriesOnly) return;
+    if (!selected || selected === "@create" || categoriesOnly) return;
     const c = new AbortController();
     api<Dish>(base + "/items/" + selected, { token, signal: c.signal })
       .then((item) => {
@@ -364,7 +364,7 @@ export function Catalogue({
         }
       });
     return () => c.abort();
-  }, [selected, token, base, categoriesOnly]);
+  }, [selected, base, categoriesOnly]);
   if (!categories) return <p>{t("جارٍ التحميل…", "Loading…")}</p>;
   const cat = categories.find((c) => c.slug === selected);
   const filtered = (categoriesOnly ? categories : menu).filter((row) =>
@@ -393,7 +393,7 @@ export function Catalogue({
             <button
               type="button"
               className="action"
-              onClick={() => choose("new")}
+              onClick={() => choose("@create")}
             >
               {t("إضافة", "Add")}
             </button>
@@ -480,7 +480,7 @@ export function Catalogue({
                 value={cat?.sortOrder}
               />
             </Edit>
-          ) : dish || selected === "new" ? (
+          ) : dish || selected === "@create" ? (
             <DishForm
               dish={dish}
               categories={categories}
