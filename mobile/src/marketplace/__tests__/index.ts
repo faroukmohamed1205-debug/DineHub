@@ -13,6 +13,7 @@ import './flags.test';
 import './directory.test';
 import './legacy-flows.test';
 import './menu.test';
+import './menu-route.test';
 import './menu-cart.test';
 import './order-lines.test';
 import './orders.test';

@@ -27,6 +27,8 @@ type Read = {
   /** The branch name as it was when the read happened. */
   name: string;
   dishes: MenuDish[];
+  /** A later menu page failed: the dishes that arrived are still usable. */
+  error?: unknown;
 };
 
 type Notice = { key: string; count: number };
@@ -35,12 +37,15 @@ type Notice = { key: string; count: number };
  * The ordering body of a branch menu: the dishes with their choice groups, the
  * item sheet, the variant-aware cart, the send action and the served order.
  *
- * Everything here is driven by what the tenant route served. The menu read
- * remembers the restaurant it was made for, so an answer for a restaurant the
- * customer already left can never replace the active one, and the payment
- * destination is only shown through the read that still belongs to the active
- * restaurant. The cart is the variant cart from `cart-state.ts`, so switching
- * restaurant empties it and a foreign branch is refused rather than merged.
+ * Everything here is driven by what the tenant route served. The menu read walks
+ * the route's cursor pages (see menu-route.ts) and remembers the restaurant it
+ * was made for, so an answer for a restaurant the customer already left can
+ * never replace the active one: the walk itself stops at the page boundary and
+ * the answer is dropped when the key moved. A menu whose later pages failed
+ * keeps the dishes that arrived and says so with a retry line instead of
+ * replacing them with the offline state. The cart is the variant cart from
+ * `cart-state.ts`, so switching restaurant empties it and a foreign branch is
+ * refused rather than merged.
  *
  * The send action goes through `sendCartOrder`, which owns the Idempotency-Key:
  * a failed attempt keeps its key, so pressing send again replays it and the
@@ -84,19 +89,28 @@ export function OrderableMenu({
   const cartRef = useRef(state.cart);
   cartRef.current = state.cart;
 
-  // The menu, read for exactly one restaurant. An answer that arrives after the
+  // The menu, read for exactly one restaurant. The walk stops as soon as this
+  // restaurant is no longer active, and an answer that arrives after the
   // customer moved on is dropped instead of branding the new restaurant.
   useEffect(() => {
     const controller = new AbortController();
     const key = activeKey;
     setLoading(true);
     setProblem(null);
-    readDishMenu(slug, branchId, controller.signal)
-      .then(list => {
+    readDishMenu(
+      slug,
+      branchId,
+      controller.signal,
+      () => controller.signal.aborted || isStaleResponse(activeKeyRef.current, key),
+    )
+      .then(result => {
         if (controller.signal.aborted) return;
         if (isStaleResponse(activeKeyRef.current, key)) return;
-        setRead({ key, slug, name: branchName, dishes: list });
+        setRead({ key, slug, name: branchName, dishes: result.dishes, error: result.error });
         setLoading(false);
+        setProblem(result.error === undefined
+          ? null
+          : result.error instanceof ApiError && result.error.code === 'NETWORK' ? 'network' : 'other');
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -116,7 +130,10 @@ export function OrderableMenu({
     if (decision.clearCart) dispatch({ type: 'switchRestaurant', branchId });
   }, [slug, branchId, branchName]);
 
-  const dishes = read && read.key === activeKey ? read.dishes : NO_DISHES;
+  // Only a read made for the active restaurant may drive the screen.
+  const current = read !== null && read.key === activeKey ? read : null;
+  const dishes = current === null ? NO_DISHES : current.dishes;
+  const incomplete = current !== null && current.error !== undefined;
 
   const byId = useMemo(() => {
     const map: Record<string, MenuDish> = {};
@@ -158,6 +175,7 @@ export function OrderableMenu({
     return () => controller.abort();
   }, [token, slug]);
 
+  const retry = () => setVersion(value => value + 1);
   const total = previewTotal(state.cart, lookup);
   const count = variantCount(state.cart);
   const gate = orderGate(features, token);
@@ -213,9 +231,11 @@ export function OrderableMenu({
     });
   };
 
-  if (loading && read === null) return <MLoading />;
-  if (problem === 'network') return <MOffline onRetry={() => setVersion(value => value + 1)} />;
-  if (problem === 'other') return <MError onRetry={() => setVersion(value => value + 1)} />;
+  if (current === null) {
+    if (problem === 'network' && !loading) return <MOffline onRetry={retry} />;
+    if (problem === 'other' && !loading) return <MError onRetry={retry} />;
+    return <MLoading />;
+  }
 
   if (sheet) {
     return (
@@ -227,6 +247,13 @@ export function OrderableMenu({
     <View style={{ gap: app.spacing.md }}>
       <T tone="title">{t('restaurant.menu')}</T>
       <T tone="caption" muted>{branchName}</T>
+
+      {incomplete ? (
+        <MCard>
+          <T tone="caption" muted>{menuText('menu.incomplete', language)}</T>
+          <MButton label={menuText('menu.retry', language)} variant="secondary" onPress={retry} />
+        </MCard>
+      ) : null}
 
       {dishes.length === 0 ? <MEmpty title={t('menu.empty')} body={t('explore.noResultsBody')} /> : null}
 

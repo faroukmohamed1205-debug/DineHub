@@ -13,6 +13,13 @@ import type { Language } from '../theme';
 type Entry = { ar: string; en: string };
 
 const ORDER_COPY: Record<string, Entry> = {
+  // The menu read itself.
+  'menu.incomplete': {
+    ar: 'جزء من المنيو ملقيناش نقراه. اللي ظاهر متاح للحجز والطلب.',
+    en: 'Part of the menu could not be read. What is shown can still be ordered.',
+  },
+  'menu.retry': { ar: 'اقرأ المنيو تاني', en: 'Read the menu again' },
+
   // Choice groups.
   'group.chooseOne': { ar: 'اختار واحد', en: 'Choose one' },
   'group.chooseUpTo': { ar: 'اختار لحد', en: 'Choose up to' },
@@ -21,6 +28,8 @@ const ORDER_COPY: Record<string, Entry> = {
 
   // The item sheet.
   'item.added': { ar: 'اتضاف للسلة', en: 'Added to the cart' },
+  'item.edit': { ar: 'عدّل الصنف', en: 'Edit the item' },
+  'item.save': { ar: 'حدّث السلة', en: 'Update the cart' },
 
   // The cart.
   'cart.title': { ar: 'السلة', en: 'Cart' },
@@ -32,6 +41,7 @@ const ORDER_COPY: Record<string, Entry> = {
   },
   'cart.send': { ar: 'ابعت الطلب', en: 'Send order' },
   'cart.remove': { ar: 'شيل', en: 'Remove' },
+  'cart.edit': { ar: 'عدّل', en: 'Edit' },
   'cart.oneRestaurant': {
     ar: 'الطلب الواحد لمطعم واحد. غيّر المطعم والسلة هتتفضى.',
     en: 'One order belongs to one restaurant. Switching restaurant empties the cart.',
