@@ -83,8 +83,10 @@ export default function Home() {
         </div>
       </header>
       <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8">
-        {role === "owner" ? (session.principal.branchId ? <Dashboard session={session} branch={branch} onExpired={expire} /> : <p>{branch.name} · {branch.timeZone}</p>) : role === "kitchen" || (role === "manager" && view === "kitchen")
+        {role === "kitchen" || (role === "manager" && view === "kitchen")
           ? <Kitchen session={session} branch={branch} onExpired={expire} />
+          : role === "owner"
+            ? (session.principal.branchId ? <Dashboard session={session} branch={branch} onExpired={expire} /> : <p>{branch.name} · {branch.timeZone}</p>)
           : role === "manager" && view === "dashboard"
             ? <Dashboard session={session} branch={branch} onExpired={expire} />
             : <Reception session={session} branch={branch} onExpired={expire} />}
