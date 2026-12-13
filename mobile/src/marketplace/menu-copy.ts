@@ -92,6 +92,10 @@ const ORDER_COPY: Record<string, Entry> = {
     ar: 'سجّل دخول أو افتح المطعم من الاستكشاف عشان تحفظه في المفضلة.',
     en: 'Sign in, or open the restaurant from Explore, to save it to favorites.',
   },
+  'favorites.savedToDevice': {
+    ar: 'محفوظ في مفضلة الجهاز. سجّل دخول عشان يتحفظ على حسابك.',
+    en: 'Saved to this device. Sign in to keep it on your account.',
+  },
 
   // Refusals the order route documents.
   'problem.unavailable': {
