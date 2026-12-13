@@ -40,6 +40,7 @@ import { ATMOSPHERE, SEATING, atmosphereKey, seatingKey } from '../moods';
 import type { MarketplaceNav } from '../nav';
 import { useMarketplace } from '../provider';
 import { RestaurantCard } from '../RestaurantCard';
+import { VirtualList } from '../VirtualList';
 
 const NO_LISTINGS: DirectoryRestaurant[] = [];
 const NO_ENTRIES: CatalogEntry[] = [];
@@ -67,6 +68,12 @@ const SORTS: { value: DirectorySort; labelKey: string }[] = [
  * window. Mood is not a directory filter, so it only narrows the availability
  * count; the atmosphere and seating chips are the same server field, and the
  * screen says so.
+ *
+ * The results are a VirtualList: the title, the search bar, the filter card and
+ * the state rows are its header, "show more" is its footer, and only the rows
+ * around the viewport are mounted however many pages have been read. Search is
+ * submitted, not typed at: the text is local until onSubmit, so there is no
+ * per-keystroke request to debounce.
  */
 export function ExploreScreen({
   nav,
@@ -227,6 +234,21 @@ export function ExploreScreen({
     [cards, directory, availableOnly, availability.data],
   );
 
+  const renderCard = useCallback((card: RestaurantCardModel) => (
+    <RestaurantCard
+      card={card}
+      tables={card.branchId ? freeTablesFor(card.branchId, availability.data) : undefined}
+      favorite={favorites.has(card.restaurantId)}
+      onOpen={() => nav.openRestaurant({ restaurantId: card.restaurantId, slug: card.slug ?? undefined })}
+      onToggleFavorite={() => { void favorites.toggle(card.restaurantId); }}
+    />
+  ), [availability.data, favorites, nav]);
+  const keyOfCard = useCallback((card: RestaurantCardModel) => card.key, []);
+  const contentStyle = useMemo(
+    () => ({ padding: app.spacing.lg, gap: app.spacing.md }),
+    [app.spacing.lg, app.spacing.md],
+  );
+
   const total = directory ? (listingPage.data?.total ?? shown.length) : visible.length;
   const unknown = availability.data
     ? Object.keys(availability.data).some(key => availability.data?.[key] === null)
@@ -247,7 +269,7 @@ export function ExploreScreen({
     setSeating(undefined);
   };
 
-  return (
+  const header = (
     <View style={{ gap: app.spacing.lg }}>
       <T tone="title">{t('explore.title')}</T>
       <MSearchBar
@@ -367,29 +389,30 @@ export function ExploreScreen({
             <T tone="label">{t('explore.results', { count: numerals(total) })}</T>
           </MRow>
           {unknown ? <T tone="caption" muted>{t('explore.unknownAvailability')}</T> : null}
-          {visible.length === 0 ? (
-            <MEmpty title={t('explore.noResultsTitle')} body={t('explore.noResultsBody')} />
-          ) : null}
-          {visible.map(card => (
-            <RestaurantCard
-              key={card.key}
-              card={card}
-              tables={card.branchId ? freeTablesFor(card.branchId, availability.data) : undefined}
-              favorite={favorites.has(card.restaurantId)}
-              onOpen={() => nav.openRestaurant({ restaurantId: card.restaurantId, slug: card.slug ?? undefined })}
-              onToggleFavorite={() => { void favorites.toggle(card.restaurantId); }}
-            />
-          ))}
-          {directory && shown.length < total ? (
-            <MButton
-              label={t('common.more')}
-              variant="secondary"
-              disabled={!listingPage.data || listingPage.data.items.length === 0}
-              onPress={() => setPage(current => current + 1)}
-            />
-          ) : null}
         </View>
       ) : null}
     </View>
+  );
+
+  return (
+    <VirtualList
+      items={visible}
+      keyFor={keyOfCard}
+      renderItem={renderCard}
+      header={header}
+      footer={directory && shown.length < total ? (
+        <MButton
+          label={t('common.more')}
+          variant="secondary"
+          disabled={!listingPage.data || listingPage.data.items.length === 0}
+          onPress={() => setPage(current => current + 1)}
+        />
+      ) : null}
+      empty={source.data && visible.length === 0
+        ? <MEmpty title={t('explore.noResultsTitle')} body={t('explore.noResultsBody')} />
+        : null}
+      contentStyle={contentStyle}
+      keyboardShouldPersistTaps="handled"
+    />
   );
 }

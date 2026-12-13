@@ -38,6 +38,7 @@ import {
   statusTone,
   type History,
 } from '../reservations';
+import { VirtualList } from '../VirtualList';
 
 const NO_LISTINGS: DirectoryRestaurant[] = [];
 const NO_ENTRIES: CatalogEntry[] = [];
@@ -47,6 +48,19 @@ const NO_HISTORY: History = { bookings: [], orders: [] };
 
 /** The `{ entry?, branch? }` shape lookupBranch returns, named once. */
 type BookingFacts = ReturnType<typeof lookupBranch>;
+
+/**
+ * One row of the home feed.
+ *
+ * The feed is two card sections with a heading between them, so it is modelled as
+ * rows rather than as two separate lists: a section row carries the heading (and
+ * the "see all" action on the second one), a card row carries the restaurant. That
+ * lets one VirtualList own the whole feed, which matters because the directory
+ * read is every published restaurant, not a page of them.
+ */
+type HomeRow =
+  | { kind: 'section'; key: string; title: string; action?: string; onAction?: () => void }
+  | { kind: 'card'; key: string; card: RestaurantCardModel };
 
 /**
  * Home: the marketplace front door.
@@ -61,6 +75,11 @@ type BookingFacts = ReturnType<typeof lookupBranch>;
  * The next-booking card reads the unified GET /v1/me/bookings when the account
  * routes are served and falls back to the tenant's own reservations otherwise.
  * "Nearby by distance" is not offered at all: the contract has no distance.
+ *
+ * The greeting, the booking card and the state rows are the list header; the two
+ * card sections are its rows. The card rows are keyed per section, so a restaurant
+ * that is both free now and in the full list is two rows with two keys and one
+ * identity — nothing is de-duplicated behind the customer's back.
  */
 export function HomeScreen({ token, nav }: { token?: string; nav: MarketplaceNav }) {
   const { app, language } = useMarketplace();
@@ -153,23 +172,55 @@ export function HomeScreen({ token, nav }: { token?: string; nav: MarketplaceNav
   const source = directory ? listings : legacy;
   const checking = pending(features, 'directory') && !source.data;
   const loading = !checking && !source.data && !source.error;
-  const bookable = visible.filter(card => {
-    const count = card.branchId ? freeTablesFor(card.branchId, availability.data) : null;
-    return count !== null && count > 0;
-  });
+  const bookable = useMemo(
+    () => visible.filter(card => {
+      const count = card.branchId ? freeTablesFor(card.branchId, availability.data) : null;
+      return count !== null && count > 0;
+    }),
+    [visible, availability.data],
+  );
 
-  const renderCards = (list: RestaurantCardModel[]) => list.map(card => (
-    <RestaurantCard
-      key={card.key}
-      card={card}
-      tables={card.branchId ? freeTablesFor(card.branchId, availability.data) : undefined}
-      favorite={favorites.has(card.restaurantId)}
-      onOpen={() => nav.openRestaurant({ restaurantId: card.restaurantId, slug: card.slug ?? undefined })}
-      onToggleFavorite={() => { void favorites.toggle(card.restaurantId); }}
-    />
-  ));
+  const rows = useMemo<HomeRow[]>(() => {
+    const feed: HomeRow[] = [];
+    if (bookable.length > 0) {
+      feed.push({ kind: 'section', key: 'section:available', title: t('home.availableNow') });
+      for (const card of bookable) feed.push({ kind: 'card', key: 'available:' + card.key, card });
+    }
+    if (visible.length > 0) {
+      feed.push({
+        kind: 'section',
+        key: 'section:all',
+        title: t('home.restaurants'),
+        action: t('nav.explore'),
+        onAction: () => nav.openExplore({ query }),
+      });
+      for (const card of visible) feed.push({ kind: 'card', key: 'all:' + card.key, card });
+    }
+    return feed;
+  }, [bookable, visible, t, nav, query]);
 
-  return (
+  const renderRow = useCallback((row: HomeRow) => {
+    if (row.kind === 'section') {
+      return <MSection title={row.title} action={row.action} onAction={row.onAction} />;
+    }
+    const card = row.card;
+    return (
+      <RestaurantCard
+        card={card}
+        tables={card.branchId ? freeTablesFor(card.branchId, availability.data) : undefined}
+        favorite={favorites.has(card.restaurantId)}
+        onOpen={() => nav.openRestaurant({ restaurantId: card.restaurantId, slug: card.slug ?? undefined })}
+        onToggleFavorite={() => { void favorites.toggle(card.restaurantId); }}
+      />
+    );
+  }, [availability.data, favorites, nav]);
+  const keyOfRow = useCallback((row: HomeRow) => row.key, []);
+  const contentStyle = useMemo(
+    () => ({ padding: app.spacing.lg, gap: app.spacing.md }),
+    [app.spacing.lg, app.spacing.md],
+  );
+
+  const header = (
     <View style={{ gap: app.spacing.lg }}>
       <View style={{ gap: app.spacing.sm }}>
         <T tone="display">{t('app.name')}</T>
@@ -254,20 +305,17 @@ export function HomeScreen({ token, nav }: { token?: string; nav: MarketplaceNav
           body={t(directory ? 'home.emptyBody' : 'explore.noResultsBody')}
         />
       ) : null}
-
-      {bookable.length > 0 ? (
-        <View style={{ gap: app.spacing.md }}>
-          <MSection title={t('home.availableNow')} />
-          {renderCards(bookable)}
-        </View>
-      ) : null}
-
-      {visible.length > 0 ? (
-        <View style={{ gap: app.spacing.md }}>
-          <MSection title={t('home.restaurants')} action={t('nav.explore')} onAction={() => nav.openExplore({ query })} />
-          {renderCards(visible)}
-        </View>
-      ) : null}
     </View>
+  );
+
+  return (
+    <VirtualList
+      items={rows}
+      keyFor={keyOfRow}
+      renderItem={renderRow}
+      header={header}
+      contentStyle={contentStyle}
+      keyboardShouldPersistTaps="handled"
+    />
   );
 }

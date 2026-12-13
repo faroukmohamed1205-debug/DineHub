@@ -1,7 +1,8 @@
 import { randomUUID } from 'expo-crypto';
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Image, View } from 'react-native';
 import { ApiError, money, moods, type MarketplaceBooking, type Mood } from '../../api';
+import type { Language } from '../../theme';
 import { readBookings } from '../accounts';
 import { useCapabilities } from '../capabilities';
 import { cartReducer, initialCartState } from '../cart-state';
@@ -16,6 +17,7 @@ import { orderGate, priceCheck, reconcileCart, sendCartOrder } from '../order-fl
 import { createOrderKeys, pickOrderableBooking, type ServedOrder } from '../orders';
 import { useMarketplace } from '../provider';
 import { isStaleResponse, paymentFor, restaurantKey, switchTo } from '../restaurant-switch';
+import { VirtualList } from '../VirtualList';
 
 const NO_DISHES: MenuDish[] = [];
 
@@ -32,6 +34,54 @@ const MOOD_LABELS: Record<Mood, { ar: string; en: string }> = {
   window: { ar: moods.window, en: 'Window' },
   study: { ar: moods.study, en: 'Study' },
 };
+
+/**
+ * One dish row, memoized.
+ *
+ * The menu is the longest list the customer scrolls and the cart sits in the same
+ * component, so without this every quantity press or note edit re-rendered every
+ * dish card on the screen. Its props are the dish, the language, the radius and
+ * one stable callback, so a cart change leaves the rows untouched: the cart card
+ * is the list footer and re-renders on its own.
+ */
+const DishCard = memo(function DishCard({
+  dish,
+  language,
+  radius,
+  onCustomise,
+}: {
+  dish: MenuDish;
+  language: Language;
+  radius: number;
+  onCustomise: (dish: MenuDish) => void;
+}) {
+  const name = language === 'en' ? dish.name : dish.nameAr;
+  const description = language === 'en' ? dish.description : dish.descriptionAr;
+  const soldOut = isSoldOut(dish);
+  return (
+    <MCard>
+      {dish.imageUrl ? (
+        <Image
+          accessibilityLabel={name}
+          source={{ uri: dish.imageUrl }}
+          style={{ height: 120, borderRadius: radius, resizeMode: 'cover' }}
+        />
+      ) : null}
+      <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <T tone="heading" style={{ flexShrink: 1 }}>{name}</T>
+        <T>{money(dish.pricePiastres, language)}</T>
+      </MRow>
+      {description.length > 0 ? <T tone="caption" muted>{description}</T> : null}
+      {soldOut ? <MBadge label={menuLabel('soldOut', language)} tone="neutral" /> : null}
+      <MButton
+        label={menuLabel('customise', language)}
+        variant="secondary"
+        disabled={soldOut}
+        onPress={() => onCustomise(dish)}
+      />
+    </MCard>
+  );
+});
 
 type Read = {
   /** The restaurant key this menu was read for. */
@@ -76,6 +126,9 @@ type Notice = { key: string; count: number };
  * service either returns the order it already placed or places exactly one. A
  * total that differs from the preview is reported as a price change and the
  * served total is the one shown.
+ *
+ * The dish rows are a VirtualList and the cart is its footer: the menu can serve
+ * well over a hundred dishes, and only the window around the viewport is mounted.
  */
 export function OrderableMenu({
   slug,
@@ -115,6 +168,17 @@ export function OrderableMenu({
   const [served, setServed] = useState<ServedOrder | undefined>(undefined);
   const [booking, setBooking] = useState<MarketplaceBooking | undefined>(undefined);
   const keys = useRef(createOrderKeys());
+  /**
+   * The send guard that state alone cannot provide.
+   *
+   * `setSending(true)` does not take effect until the next render, so two presses
+   * delivered in the same tick both pass a `sending` check and both call
+   * `sendCartOrder`. They would share one Idempotency-Key and the service would
+   * still place a single order, but the second answer would overwrite the first
+   * served order and the second `dispatch` would clear a cart already cleared. A
+   * ref is set synchronously, so the second press returns before it starts.
+   */
+  const sendingRef = useRef(false);
 
   const cartRef = useRef(state.cart);
   cartRef.current = state.cart;
@@ -231,6 +295,16 @@ export function OrderableMenu({
     ? null
     : menuText(notice.key, language).replace('{count}', String(notice.count));
 
+  const openSheet = useCallback((dish: MenuDish) => setSheet(dish), []);
+  const renderDish = useCallback((dish: MenuDish) => (
+    <DishCard dish={dish} language={language} radius={app.radius.lg} onCustomise={openSheet} />
+  ), [app.radius.lg, language, openSheet]);
+  const keyOfDish = useCallback((dish: MenuDish) => dish.id, []);
+  const contentStyle = useMemo(
+    () => ({ padding: app.spacing.lg, gap: app.spacing.md }),
+    [app.spacing.lg, app.spacing.md],
+  );
+
   const closeSheet = () => {
     setSheet(undefined);
     setEditing(undefined);
@@ -252,10 +326,11 @@ export function OrderableMenu({
   };
 
   const send = () => {
-    if (!token || !booking) return;
-    const preview = total;
+    if (!token || !booking || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     setNotice(undefined);
+    const preview = total;
     void sendCartOrder({
       slug,
       reservationId: booking.id,
@@ -263,22 +338,26 @@ export function OrderableMenu({
       cart: state.cart,
       keys: keys.current,
       generate: randomUUID,
-    }).then(outcome => {
-      setSending(false);
-      if (outcome.state === 'sent') {
-        setServed(outcome.order);
-        dispatch({ type: 'clear' });
-        setNotice(priceCheck(preview, outcome.order).changed
-          ? { key: 'problem.priceChanged', count: 0 }
-          : { key: 'cart.sent', count: 0 });
-        return;
-      }
-      if (outcome.state === 'empty') {
-        setNotice({ key: 'cart.empty', count: 0 });
-        return;
-      }
-      setNotice({ key: outcome.labelKey, count: 0 });
-    });
+    })
+      .then(outcome => {
+        if (outcome.state === 'sent') {
+          setServed(outcome.order);
+          dispatch({ type: 'clear' });
+          setNotice(priceCheck(preview, outcome.order).changed
+            ? { key: 'problem.priceChanged', count: 0 }
+            : { key: 'cart.sent', count: 0 });
+          return;
+        }
+        if (outcome.state === 'empty') {
+          setNotice({ key: 'cart.empty', count: 0 });
+          return;
+        }
+        setNotice({ key: outcome.labelKey, count: 0 });
+      })
+      .finally(() => {
+        sendingRef.current = false;
+        setSending(false);
+      });
   };
 
   if (current === null) {
@@ -305,7 +384,7 @@ export function OrderableMenu({
     );
   }
 
-  return (
+  const header = (
     <View style={{ gap: app.spacing.md }}>
       <T tone="title">{t('restaurant.menu')}</T>
       <T tone="caption" muted>{branchName}</T>
@@ -342,122 +421,100 @@ export function OrderableMenu({
       {dishes.length > 0 && visible.length === 0
         ? <MEmpty title={menuText('mood.none', language)} />
         : null}
+    </View>
+  );
 
-      {visible.map(dish => {
-        const name = language === 'en' ? dish.name : dish.nameAr;
-        const description = language === 'en' ? dish.description : dish.descriptionAr;
-        const soldOut = isSoldOut(dish);
+  const cartCard = (
+    <MCard>
+      <MRow style={{ justifyContent: 'space-between' }}>
+        <T tone="heading">{menuText('cart.title', language)}</T>
+        <T tone="caption" muted>{String(count)}</T>
+      </MRow>
+
+      {state.cart.lines.length === 0 ? <T tone="caption" muted>{menuText('cart.empty', language)}</T> : null}
+      {state.rejected ? <T tone="caption" muted>{menuText('cart.foreignBranch', language)}</T> : null}
+
+      {state.cart.lines.map(line => {
+        const dish = byId[line.menuItemId];
+        const labels = dish ? optionLabels(dish, line.selections, language) : [];
+        const unit = dish ? unitPrice(dish, line.selections) : 0;
         return (
-          <MCard key={dish.id}>
-            {dish.imageUrl ? (
-              <Image
-                accessibilityLabel={name}
-                source={{ uri: dish.imageUrl }}
-                style={{ height: 120, borderRadius: app.radius.lg, resizeMode: 'cover' }}
-              />
-            ) : null}
+          <View key={line.key} style={{ gap: app.spacing.sm }}>
             <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <T tone="heading" style={{ flexShrink: 1 }}>{name}</T>
-              <T>{money(dish.pricePiastres, language)}</T>
+              <T tone="label" style={{ flexShrink: 1 }}>
+                {dish ? (language === 'en' ? dish.name : dish.nameAr) : line.menuItemId}
+              </T>
+              <T>{money(lineTotal(unit, line.quantity), language)}</T>
             </MRow>
-            {description.length > 0 ? <T tone="caption" muted>{description}</T> : null}
-            {soldOut ? <MBadge label={menuLabel('soldOut', language)} tone="neutral" /> : null}
-            <MButton
-              label={menuLabel('customise', language)}
-              variant="secondary"
-              disabled={soldOut}
-              onPress={() => setSheet(dish)}
-            />
-          </MCard>
+            {labels.length > 0 ? <T tone="caption" muted>{labels.join(' \u00b7 ')}</T> : null}
+            {line.notes.length > 0 ? <T tone="caption" muted>{line.notes}</T> : null}
+            <MRow style={{ flexWrap: 'wrap' }}>
+              <MButton
+                label="\u2212"
+                variant="secondary"
+                disabled={line.quantity <= 1}
+                onPress={() => dispatch({ type: 'setQuantity', key: line.key, quantity: line.quantity - 1 })}
+              />
+              <T tone="label">{String(line.quantity)}</T>
+              <MButton
+                label="+"
+                variant="secondary"
+                disabled={line.quantity >= 99}
+                onPress={() => dispatch({ type: 'setQuantity', key: line.key, quantity: line.quantity + 1 })}
+              />
+              {dish === undefined ? null : (
+                <MButton
+                  label={menuText('cart.edit', language)}
+                  variant="ghost"
+                  onPress={() => {
+                    if (dish === undefined) return;
+                    setEditing(line.key);
+                    setSheet(dish);
+                  }}
+                />
+              )}
+              <MButton
+                label={menuText('cart.remove', language)}
+                variant="ghost"
+                onPress={() => dispatch({ type: 'remove', key: line.key })}
+              />
+            </MRow>
+          </View>
         );
       })}
 
-      <MCard>
-        <MRow style={{ justifyContent: 'space-between' }}>
-          <T tone="heading">{menuText('cart.title', language)}</T>
-          <T tone="caption" muted>{String(count)}</T>
-        </MRow>
-
-        {state.cart.lines.length === 0 ? <T tone="caption" muted>{menuText('cart.empty', language)}</T> : null}
-        {state.rejected ? <T tone="caption" muted>{menuText('cart.foreignBranch', language)}</T> : null}
-
-        {state.cart.lines.map(line => {
-          const dish = byId[line.menuItemId];
-          const labels = dish ? optionLabels(dish, line.selections, language) : [];
-          const unit = dish ? unitPrice(dish, line.selections) : 0;
-          return (
-            <View key={line.key} style={{ gap: app.spacing.sm }}>
-              <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <T tone="label" style={{ flexShrink: 1 }}>
-                  {dish ? (language === 'en' ? dish.name : dish.nameAr) : line.menuItemId}
-                </T>
-                <T>{money(lineTotal(unit, line.quantity), language)}</T>
-              </MRow>
-              {labels.length > 0 ? <T tone="caption" muted>{labels.join(' \u00b7 ')}</T> : null}
-              {line.notes.length > 0 ? <T tone="caption" muted>{line.notes}</T> : null}
-              <MRow style={{ flexWrap: 'wrap' }}>
-                <MButton
-                  label="\u2212"
-                  variant="secondary"
-                  disabled={line.quantity <= 1}
-                  onPress={() => dispatch({ type: 'setQuantity', key: line.key, quantity: line.quantity - 1 })}
-                />
-                <T tone="label">{String(line.quantity)}</T>
-                <MButton
-                  label="+"
-                  variant="secondary"
-                  disabled={line.quantity >= 99}
-                  onPress={() => dispatch({ type: 'setQuantity', key: line.key, quantity: line.quantity + 1 })}
-                />
-                {dish === undefined ? null : (
-                  <MButton
-                    label={menuText('cart.edit', language)}
-                    variant="ghost"
-                    onPress={() => {
-                      if (dish === undefined) return;
-                      setEditing(line.key);
-                      setSheet(dish);
-                    }}
-                  />
-                )}
-                <MButton
-                  label={menuText('cart.remove', language)}
-                  variant="ghost"
-                  onPress={() => dispatch({ type: 'remove', key: line.key })}
-                />
-              </MRow>
-            </View>
-          );
-        })}
-
-        {state.cart.lines.length > 0 ? (
-          <>
-            <MRow style={{ justifyContent: 'space-between' }}>
-              <T tone="label">{menuText('cart.expectedTotal', language)}</T>
-              <T tone="heading">{money(total, language)}</T>
-            </MRow>
-            <T tone="caption" muted>{menuText('cart.previewNote', language)}</T>
-            <T tone="caption" muted>{menuText('cart.oneRestaurant', language)}</T>
-          </>
-        ) : null}
-
-        {payment ? (
+      {state.cart.lines.length > 0 ? (
+        <>
           <MRow style={{ justifyContent: 'space-between' }}>
-            <T tone="caption" muted>{menuText('payment.title', language)}</T>
-            <T tone="caption" muted>{payment}</T>
+            <T tone="label">{menuText('cart.expectedTotal', language)}</T>
+            <T tone="heading">{money(total, language)}</T>
           </MRow>
-        ) : null}
+          <T tone="caption" muted>{menuText('cart.previewNote', language)}</T>
+          <T tone="caption" muted>{menuText('cart.oneRestaurant', language)}</T>
+        </>
+      ) : null}
 
-        {gateText ? <T tone="caption" muted>{gateText}</T> : null}
-        {noticeText ? <T tone="caption" muted>{noticeText}</T> : null}
+      {payment ? (
+        <MRow style={{ justifyContent: 'space-between' }}>
+          <T tone="caption" muted>{menuText('payment.title', language)}</T>
+          <T tone="caption" muted>{payment}</T>
+        </MRow>
+      ) : null}
 
-        <MButton
-          label={menuText('cart.send', language)}
-          disabled={gate !== 'ready' || !booking || state.cart.lines.length === 0 || sending}
-          onPress={send}
-        />
-      </MCard>
+      {gateText ? <T tone="caption" muted>{gateText}</T> : null}
+      {noticeText ? <T tone="caption" muted>{noticeText}</T> : null}
 
+      <MButton
+        label={menuText('cart.send', language)}
+        disabled={gate !== 'ready' || !booking || state.cart.lines.length === 0 || sending}
+        onPress={send}
+      />
+    </MCard>
+  );
+
+  const footer = (
+    <View style={{ gap: app.spacing.md }}>
+      {cartCard}
       {served ? (
         <MCard>
           <MRow style={{ justifyContent: 'space-between' }}>
@@ -476,5 +533,17 @@ export function OrderableMenu({
         </MCard>
       ) : null}
     </View>
+  );
+
+  return (
+    <VirtualList
+      items={visible}
+      keyFor={keyOfDish}
+      renderItem={renderDish}
+      header={header}
+      footer={footer}
+      contentStyle={contentStyle}
+      keyboardShouldPersistTaps="handled"
+    />
   );
 }

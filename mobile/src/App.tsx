@@ -11,6 +11,7 @@ import { directionOf, useCopy } from './marketplace/copy';
 import { FavoritesProvider } from './marketplace/favorites';
 import { MButton, MEmpty, MLoading, T } from './marketplace/kit';
 import type { MarketplaceNav, RestaurantRef, Tab } from './marketplace/nav';
+import { afterBooking, afterSignIn, backScreen, canGoBack, pushScreen, resetTo } from './marketplace/nav-stack';
 import { MarketplaceProvider, useMarketplace } from './marketplace/provider';
 import { BookingsScreen } from './marketplace/screens/BookingsScreen';
 import { ExploreScreen } from './marketplace/screens/ExploreScreen';
@@ -20,6 +21,7 @@ import { MenuScreen } from './marketplace/screens/MenuScreen';
 import { OrderScreen } from './marketplace/screens/OrderScreen';
 import { ProfileScreen } from './marketplace/screens/ProfileScreen';
 import { RestaurantScreen } from './marketplace/screens/RestaurantScreen';
+import { clearPlan, parseStoredSession, sessionExpired, type ClearReason } from './marketplace/session';
 import { TabBar } from './marketplace/TabBar';
 import { GuestMenu } from './Menu';
 import { Booking, MyReservations, Preorder, useAction } from './Reservations';
@@ -43,8 +45,11 @@ type Screen =
   | { name: 'booking'; reservation: Reservation }
   | { name: 'preorder'; reservation: Reservation };
 
+/** The root of the history, named once so a reset and a pop agree on it. */
+const HOME: Screen = { name: 'home' };
+
 const TAB_SCREENS: Record<Tab, Screen> = {
-  home: { name: 'home' },
+  home: HOME,
   explore: { name: 'explore' },
   bookings: { name: 'bookings' },
   favorites: { name: 'favorites' },
@@ -175,6 +180,8 @@ function useLayout() {
     logo: { width: 34, height: 34, borderRadius: 17, resizeMode: 'contain', backgroundColor: app.colors.surfaceAlt },
     actions: { flexDirection: 'row', alignItems: 'center', gap: app.spacing.sm },
     content: { padding: app.spacing.lg, gap: app.spacing.md },
+    /** The bounded parent a virtualized screen needs, in place of the ScrollView. */
+    fill: { flex: 1 },
   }), [app, direction]);
 }
 
@@ -213,7 +220,7 @@ function CustomerApp() {
     scheme, language, setLanguage,
   } = useMarketplace();
   const { t } = useCopy();
-  const [history, setHistory] = useState<Screen[]>([{ name: 'home' }]);
+  const [history, setHistory] = useState<Screen[]>([HOME]);
   const screen = history[history.length - 1];
   const [session, setSession] = useState<Session>();
   const [ready, setReady] = useState(Platform.OS === 'web');
@@ -225,21 +232,34 @@ function CustomerApp() {
   const booking = useAction();
   const logout = useAction();
 
-  const clear = useCallback(() => {
-    setSession(undefined);
-    keys.current.clear();
-    setHistory([{ name: 'home' }]);
+  /**
+   * Dropping the session is not the same act as signing out.
+   *
+   * A sign-out is the customer's own decision and starts over: no token, no held
+   * order keys, and the history back at the front door. An expiry is the service's
+   * decision and must not cost the customer the screen they are on, so the history
+   * stays exactly where it was and only the token goes: the ordering screen keeps
+   * its variant cart and shows the sign-in gate instead of being unmounted back to
+   * home. `clearPlan` is where that distinction is written down and tested.
+   */
+  const dropSession = useCallback((reason: ClearReason) => {
+    const plan = clearPlan(reason);
+    if (plan.session) setSession(undefined);
+    if (plan.clearOrderKeys) keys.current.clear();
+    if (plan.resetHistory) setHistory([HOME]);
     if (Platform.OS !== 'web') void SecureStore.deleteItemAsync(storageKey).catch(() => undefined);
   }, []);
+  const clear = useCallback(() => dropSession('sign-out'), [dropSession]);
+  const expire = useCallback(() => dropSession('expired'), [dropSession]);
 
-  const hold = useHoldRelease(token, clear);
+  const hold = useHoldRelease(token, expire);
 
-  const push = useCallback((next: Screen) => setHistory(screens => [...screens, next]), []);
+  const push = useCallback((next: Screen) => setHistory(screens => pushScreen<Screen>(screens, next)), []);
   const back = useCallback(() => {
-    if (history.length < 2) return false;
-    setHistory(screens => screens.slice(0, -1));
+    if (!canGoBack(history)) return false;
+    setHistory(screens => backScreen<Screen>(screens).history);
     return true;
-  }, [history.length]);
+  }, [history]);
 
   /**
    * The order route, owned once.
@@ -266,16 +286,16 @@ function CustomerApp() {
   }, [clear, logout, token]);
 
   const nav = useMemo<MarketplaceNav>(() => ({
-    openExplore: options => setHistory([{ name: 'explore', query: options?.query, mood: options?.mood }]),
+    openExplore: options => setHistory(resetTo<Screen>({ name: 'explore', query: options?.query, mood: options?.mood })),
     openRestaurant: target => push({ name: 'restaurant', target }),
     openMenu: (branchId, branchName, slug) => push({ name: 'menu', branchId, branchName, slug }),
     openOrder,
     openStorefront: () => push({ name: 'storefront' }),
-    openBookings: () => setHistory([{ name: 'bookings' }]),
+    openBookings: () => setHistory(resetTo<Screen>({ name: 'bookings' })),
     openReservationList: () => push({ name: 'reservations' }),
     openReservation: reservation => push({ name: 'booking', reservation }),
-    openFavorites: () => setHistory([{ name: 'favorites' }]),
-    openProfile: () => setHistory([{ name: 'profile' }]),
+    openFavorites: () => setHistory(resetTo<Screen>({ name: 'favorites' })),
+    openProfile: () => setHistory(resetTo<Screen>({ name: 'profile' })),
     openLogin: () => push({ name: 'login' }),
     reserve: (branch, search) => push({ name: 'tables', branch, search }),
     signOut,
@@ -285,11 +305,9 @@ function CustomerApp() {
     if (Platform.OS === 'web') return;
     let active = true;
     SecureStore.getItemAsync(storageKey).then(value => {
-      if (!active || !value) return;
-      const saved: Session = JSON.parse(value);
-      if (saved.principal.type === 'customer' && Date.parse(saved.expiresAt) > Date.now()) {
-        setSession(saved);
-      }
+      if (!active) return;
+      const saved = parseStoredSession(value);
+      if (saved !== null) setSession(saved);
     }).catch(() => undefined).finally(() => {
       if (active) setReady(true);
     });
@@ -297,8 +315,8 @@ function CustomerApp() {
   }, []);
 
   useEffect(() => {
-    if (session && Date.now() >= Date.parse(session.expiresAt)) clear();
-  }, [session, hold.now, clear]);
+    if (session && sessionExpired(session, hold.now)) expire();
+  }, [session, hold.now, expire]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', back);
@@ -311,9 +329,7 @@ function CustomerApp() {
     }
     setSession(value);
     const next = screen.name === 'login' ? screen.next : undefined;
-    setHistory(screens => next && screens.length > 1
-      ? (screens[screens.length - 2] === next ? screens.slice(0, -1) : [...screens.slice(0, -1), next])
-      : [{ name: 'home' }]);
+    setHistory(screens => afterSignIn<Screen>(screens, next, HOME));
   }
 
   function book(detail: DetailScreen) {
@@ -335,17 +351,14 @@ function CustomerApp() {
         const reservation = await request<Reservation>('/v1/reservations', { method: 'POST', token, body, key });
         keys.current.delete(fingerprint);
         hold.track(reservation);
-        setHistory(screens => {
-          const last = screens[screens.length - 1];
-          if (last !== detail) return screens;
-          return [
-            ...screens.slice(0, -2),
-            { name: 'tables', branch: detail.branch, search: detail.search },
-            { name: 'booking', reservation },
-          ];
-        });
+        setHistory(screens => afterBooking<Screen>(
+          screens,
+          detail,
+          { name: 'tables', branch: detail.branch, search: detail.search },
+          { name: 'booking', reservation },
+        ));
       } catch (error) {
-        if (error instanceof ApiError && error.code === 'UNAUTHENTICATED') clear();
+        if (error instanceof ApiError && error.code === 'UNAUTHENTICATED') expire();
         throw error;
       }
     });
@@ -376,7 +389,7 @@ function CustomerApp() {
       case 'bookings': content = <BookingsScreen token={token} nav={nav} />; break;
       case 'favorites': content = <FavoritesScreen nav={nav} />; break;
       case 'profile': content = <ProfileScreen session={session} nav={nav} />; break;
-      case 'login': content = <Login onLogin={login} onBrowse={() => setHistory([{ name: 'home' }])} />; break;
+      case 'login': content = <Login onLogin={login} onBrowse={() => setHistory(resetTo<Screen>(HOME))} />; break;
       case 'restaurant': content = <RestaurantScreen target={screen.target} nav={nav} />; break;
       case 'menu':
         content = (
@@ -431,6 +444,18 @@ function CustomerApp() {
     }
   }
 
+  /**
+   * The screens that own a virtualized list cannot sit inside the shell's
+   * ScrollView: a FlatList nested in a ScrollView is measured at its full height
+   * and mounts every row, which is exactly what the list was added to avoid. Those
+   * screens get a flex:1 View and supply their own padding; everything else keeps
+   * the ScrollView it has always had.
+   */
+  const fillsViewport = screen.name === 'home'
+    || screen.name === 'explore'
+    || screen.name === 'menu'
+    || screen.name === 'storefront';
+
   return (
     <CapabilitiesProvider token={token}>
       <Capabilities token={token}>
@@ -444,14 +469,18 @@ function CustomerApp() {
               </View>
               <View style={styles.actions}>
                 <MButton label={en ? 'العربية' : 'English'} variant="ghost" onPress={() => setLanguage(en ? 'ar' : 'en')} />
-                {history.length > 1 ? <MButton label={t('common.back')} variant="secondary" onPress={() => { back(); }} /> : null}
+                {canGoBack(history) ? <MButton label={t('common.back')} variant="secondary" onPress={() => { back(); }} /> : null}
               </View>
             </View>
-            <ScrollView key={screen.name} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-              {content}
-            </ScrollView>
+            {fillsViewport ? (
+              <View key={screen.name} style={styles.fill}>{content}</View>
+            ) : (
+              <ScrollView key={screen.name} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                {content}
+              </ScrollView>
+            )}
             {screen.name !== 'login' ? (
-              <TabBar active={activeTab(screen)} onSelect={tab => setHistory([TAB_SCREENS[tab]])} />
+              <TabBar active={activeTab(screen)} onSelect={tab => setHistory(resetTo<Screen>(TAB_SCREENS[tab]))} />
             ) : null}
           </View>
         </SafeAreaView>
