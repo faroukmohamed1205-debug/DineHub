@@ -13,6 +13,9 @@ const routes: Record<string, RegExp[]> = {
     /^transfers$/,
     new RegExp(`^reservations/${uuid}/orders$`),
     new RegExp(`^orders/${uuid}$`),
+    new RegExp(`^management/branches(?:/${uuid}(?:/(staff|menu|tables))?)?$`),
+    new RegExp(`^branches/${uuid}/categories$`),
+    new RegExp(`^menu/${uuid}/items/${uuid}$`),
     /^dashboard$/,
     /^dashboard\/\d{4}-\d{2}-\d{2}$/,
     new RegExp(`^transfers/${uuid}/receipt$`),
@@ -22,9 +25,14 @@ const routes: Record<string, RegExp[]> = {
     /^reservations\/walk-in$/,
     new RegExp(`^transfers/${uuid}/(confirm|reject)$`),
     new RegExp(`^reservations/${uuid}/(payments|no-show|extend|release)$`),
+    /^management\/branches$/,
     new RegExp(`^tables/${uuid}/move$`),
   ],
+  PUT: [
+    new RegExp(`^menu/${uuid}/(items/${uuid}|categories/[a-z][a-z0-9-]{0,63})$`),
+  ],
   PATCH: [
+    new RegExp(`^management/branches/${uuid}$`),
     new RegExp(`^branches/${uuid}/service-hours$`),
     new RegExp(`^(reservations|orders)/${uuid}$`),
     new RegExp(`^orders/${uuid}/items/${uuid}$`),
@@ -97,4 +105,4 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
   }
 }
 
-export { forward as GET, forward as POST, forward as PATCH, forward as DELETE };
+export { forward as GET, forward as PUT, forward as POST, forward as PATCH, forward as DELETE };

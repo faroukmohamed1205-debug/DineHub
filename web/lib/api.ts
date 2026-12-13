@@ -90,7 +90,7 @@ export class ApiError extends Error {
 
 export async function api<T>(path: string, options: {
   token?: string;
-  method?: "POST" | "PATCH" | "DELETE";
+  method?: "PUT" | "POST" | "PATCH" | "DELETE";
   body?: object;
   key?: string;
   signal?: AbortSignal;

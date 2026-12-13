@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { all, api, ApiError, describe, type Branch, type Order, type OrderStatus, type Session } from "../lib/api";
 import { Connection, useLive } from "../lib/live";
+import { useLabels } from "../lib/labels";
 
 const statuses = {
   placed: { label: "جديد", colors: "status-tone status-blue" },
@@ -29,6 +30,7 @@ function sound(context: AudioContext) {
 }
 
 export function Kitchen({ session, branch, onExpired }: { session: Session; branch: Branch; onExpired: () => void }) {
+  const {tr,locale,language}=useLabels();
   const token = session.sessionToken;
   const topics = useMemo(() => [`branch.${branch.id}.kitchen`], [branch.id]);
   const previous = useRef<{ active: Order[]; served: Order[] }>({ active: [], served: [] });
@@ -78,7 +80,7 @@ export function Kitchen({ session, branch, onExpired }: { session: Session; bran
       sound(audio.current);
       setSoundEnabled(true);
     } catch {
-      setFeedback("تعذّر تفعيل صوت التنبيه في هذا المتصفح.");
+      setFeedback(tr("تعذّر تفعيل صوت التنبيه في هذا المتصفح."));
     }
   }
 
@@ -98,42 +100,42 @@ export function Kitchen({ session, branch, onExpired }: { session: Session; bran
     }
   }
 
-  const time = new Intl.DateTimeFormat("ar-EG", { timeZone: branch.timeZone, hour: "numeric", minute: "2-digit" });
+  const time = new Intl.DateTimeFormat(locale, { timeZone: branch.timeZone, hour: "numeric", minute: "2-digit" });
   const orders = [...snapshot?.active ?? [], ...snapshot?.served ?? []];
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div><h1 className="text-3xl font-bold sm:text-4xl">شاشة المطبخ</h1>
+        <div><h1 className="text-3xl font-bold sm:text-4xl">{tr("شاشة المطبخ")}</h1>
           <div className="mt-2"><Connection state={connection} /></div>
         </div>
         <button className="secondary" aria-pressed={soundEnabled} onClick={() => void toggleSound()}>
-          {soundEnabled ? "كتم التنبيه" : "تفعيل التنبيه الصوتي"}
+          {soundEnabled ? tr("كتم التنبيه") : tr("تفعيل التنبيه الصوتي")}
         </button>
       </div>
-      {error && <p className="notice" role="alert">{error} <button className="underline" onClick={refresh}>إعادة التحميل</button></p>}
+      {error && <p className="notice" role="alert">{error} <button className="underline" onClick={refresh}>{tr("إعادة التحميل")}</button></p>}
       {feedback && <p className="notice" role="status">{feedback}</p>}
-      {!orders.length && <div className="panel py-12 text-center text-muted">{snapshot ? "لا توجد طلبات نشطة." : "جارٍ تحميل الطلبات…"}</div>}
-      <section aria-label="طلبات المطبخ" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {!orders.length && <div className="panel py-12 text-center text-muted">{snapshot ? tr("لا توجد طلبات نشطة.") : tr("جارٍ تحميل الطلبات…")}</div>}
+      <section aria-label={tr("طلبات المطبخ")} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {orders.map(order => (
           <article key={order.id} className="panel flex flex-col gap-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div><h2 className="text-lg font-bold">طلب <bdi>{order.id.slice(0, 8).toUpperCase()}</bdi></h2>
-                <p className="mt-1 text-sm text-muted">وقت الإرسال للمطبخ {time.format(new Date(order.releaseAt))}</p>
-                {order.preparationEtaAt && <p className="mt-1 text-sm">وقت الجاهزية المتوقع {time.format(new Date(order.preparationEtaAt))}</p>}
+              <div><h2 className="text-lg font-bold">{tr("طلب")} <bdi>{order.id.slice(0, 8).toUpperCase()}</bdi></h2>
+                <p className="mt-1 text-sm text-muted">{tr("وقت الإرسال للمطبخ")} {time.format(new Date(order.releaseAt))}</p>
+                {order.preparationEtaAt && <p className="mt-1 text-sm">{tr("وقت الجاهزية المتوقع")} {time.format(new Date(order.preparationEtaAt))}</p>}
               </div>
-              <span className={`rounded-full px-3 py-1 text-xs font-bold ${statuses[order.status].colors}`}>{statuses[order.status].label}</span>
+              <span className={`rounded-full px-3 py-1 text-xs font-bold ${statuses[order.status].colors}`}>{tr(statuses[order.status].label)}</span>
             </div>
             <ul className="divide-y divide-line border-y border-line">
               {order.items.map(item => (
                 <li key={item.menuItemId} className="flex items-center justify-between gap-2 py-3">
                   <span className="font-bold">{item.quantity.toLocaleString("ar-EG")} × <bdi>{item.name}</bdi></span>
                   <div className="flex flex-wrap items-center justify-end gap-2">
-                    <span className="text-xs text-muted">{statuses[item.status].label}</span>
+                    <span className="text-xs text-muted">{tr(statuses[item.status].label)}</span>
                     {(order.status === "placed" || order.status === "preparing") && item.status !== "ready" &&
                       <button className="secondary" disabled={!!busy || connection !== "online"}
                         onClick={() => void advance(order.id, item.status === "placed" ? "preparing" : "ready", item.menuItemId)}>
-                        {item.status === "placed" ? "بدء تحضير الصنف" : "الصنف جاهز"}
+                        {item.status === "placed" ? tr("بدء تحضير الصنف") : tr("الصنف جاهز")}
                       </button>}
                   </div>
                 </li>
@@ -141,7 +143,7 @@ export function Kitchen({ session, branch, onExpired }: { session: Session; bran
             </ul>
             {order.status === "ready" && session.principal.role === "manager" &&
               <button className="action mt-auto" disabled={!!busy || connection !== "online"} onClick={() => void advance(order.id, "served")}>
-                تسجيل التقديم
+                {tr("تسجيل التقديم")}
               </button>}
           </article>
         ))}
