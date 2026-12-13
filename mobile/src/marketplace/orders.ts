@@ -154,11 +154,36 @@ export type PlaceOrderInput = Omit<SubmitOrderInput, 'key'> & {
 export type PlacedOrder = { order: ServedOrder; key: string; fingerprint: string };
 
 /**
+ * Refusals that leave the attempt ambiguous.
+ *
+ * A network failure never reached the service, and a 5xx or a 429 may have been
+ * produced after the order was written, so in all three cases the key has to be
+ * kept: the retry replays it and the service either returns the order it already
+ * placed or places exactly one.
+ */
+const AMBIGUOUS_CODES = ['NETWORK', 'SERVICE_UNAVAILABLE', 'INTERNAL_ERROR', 'RATE_LIMITED'];
+
+/**
+ * True when the service answered and placed nothing.
+ *
+ * Every other documented code is its own answer — MENU_ITEM_UNAVAILABLE,
+ * IDEMPOTENCY_CONFLICT, AMBIGUOUS_LINE, INVALID_STATE, UNAUTHENTICATED, a bad
+ * request or a bad configuration — so nothing was placed and replaying the same
+ * key can only fail again: a conflict in particular would conflict forever.
+ * Anything that is not an ApiError is not evidence either way, so it keeps its
+ * key and the retry replays it.
+ */
+const placedNothing = (error: unknown): boolean =>
+  error instanceof ApiError && !AMBIGUOUS_CODES.includes(error.code);
+
+/**
  * Place an order, reusing the key of an attempt that has not been answered yet.
  *
- * A rejected attempt leaves the key held, so pressing the button again replays
- * the same Idempotency-Key and the service either returns the original order or
- * places exactly one. The key is released only after the service answered.
+ * A rejected attempt keeps its key while the outcome is unknown, so pressing the
+ * button again replays the same Idempotency-Key and the service either returns the
+ * original order or places exactly one. Once the service has answered with a
+ * refusal, the key is released: the retry is then a new attempt against the cart
+ * the customer fixed, instead of a loop on a key that can never succeed.
  */
 export async function placeOrder(input: PlaceOrderInput): Promise<PlacedOrder> {
   const fingerprint = orderFingerprint(input.slug, input.reservationId, input.items);
@@ -168,16 +193,21 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlacedOrder> {
     input.keys.release(fingerprint);
     throw new ApiError('CONFIG', 'مفتاح الطلب مش صالح. جرّب تاني.');
   }
-  const order = await submitOrder({
-    slug: input.slug,
-    reservationId: input.reservationId,
-    token: input.token,
-    items: input.items,
-    key,
-    signal: input.signal,
-  });
-  input.keys.release(fingerprint);
-  return { order, key, fingerprint };
+  try {
+    const order = await submitOrder({
+      slug: input.slug,
+      reservationId: input.reservationId,
+      token: input.token,
+      items: input.items,
+      key,
+      signal: input.signal,
+    });
+    input.keys.release(fingerprint);
+    return { order, key, fingerprint };
+  } catch (error) {
+    if (placedNothing(error)) input.keys.release(fingerprint);
+    throw error;
+  }
 }
 
 /** The tracking read: the order with its per-line snapshot and preparation status. */

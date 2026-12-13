@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Features } from './flags';
 import { enabled, pending } from './flags';
-import { readPreference, writePreference } from '../preferences';
+import { deletePreference, readPreference, writePreference } from '../preferences';
 import { addFavorite, readFavorites, removeFavorite } from './accounts';
 import {
   LEGACY_KEY,
@@ -58,7 +58,7 @@ type Props = {
  * The list comes from GET /v1/me/favorites and its cache key carries the account
  * UUID (never a phone number), so one customer's list can never be shown to
  * another. A signed-out customer reads and writes a separate guest key that no
- * account ever reads, and signing out clears the account's cached list, so the
+ * account ever reads, and signing out deletes the account's cached list, so the
  * next customer on the device starts empty. The old device-global list is only
  * ever surfaced to a verified account, and only for an explicit decision: import
  * the entries that still exist, or delete them — nothing is adopted silently.
@@ -85,14 +85,17 @@ export function FavoritesProvider({ token, accountId, features, children }: Prop
   }, []);
 
   // Signing out, or a different account on the same device, must not leave the
-  // previous customer's cached list behind for the next one to read.
+  // previous customer's cached list behind for the next one to read. The row is
+  // deleted, not blanked, and only the account keys are in the list: the guest
+  // namespace is a different key and survives, so a signed-out customer keeps the
+  // device list they made themselves.
   const previousAccount = useRef<string | null>(null);
   useEffect(() => {
     const last = previousAccount.current;
     previousAccount.current = accountId ?? null;
     for (const stale of keysToClearOnLogout(last)) {
       if (stale === accountKey) continue;
-      writePreference(stale, '').catch(() => undefined);
+      void deletePreference(stale);
     }
   }, [accountId, accountKey]);
 
