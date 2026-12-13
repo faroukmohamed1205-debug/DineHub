@@ -126,6 +126,7 @@ jobs:
           cache: npm
           cache-dependency-path: mobile/package-lock.json
       - name: Install dependencies
+        id: mobile_install
         run: npm ci
       - name: Generate icon PNGs
         run: npm run icons
@@ -133,7 +134,9 @@ jobs:
         run: npm run typecheck
       # The runner lands separately in #61. A present runner must pass.
       - name: Marketplace regression tests
-        if: hashFiles('mobile/scripts/marketplace-tests.mjs') != ''
+        if: >-
+          !cancelled() && steps.mobile_install.outcome == 'success' &&
+          hashFiles('mobile/scripts/marketplace-tests.mjs') != ''
         run: npm run test:marketplace
 
   web:
