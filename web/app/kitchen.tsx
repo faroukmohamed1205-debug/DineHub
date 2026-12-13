@@ -135,7 +135,7 @@ export function Kitchen({ session, branch, onExpired }: { session: Session; bran
                     {(order.status === "placed" || order.status === "preparing") && item.status !== "ready" &&
                       <button className="secondary" disabled={!!busy || connection !== "online"}
                         onClick={() => void advance(order.id, item.status === "placed" ? "preparing" : "ready", item.menuItemId)}>
-                        {item.status === "placed" ? tr("بدء تحضير الصنف") : tr("الصنف جاهز")}
+                        {item.status === "placed" ? "بدء تحضير الصنف" : "الصنف جاهز"}
                       </button>}
                   </div>
                 </li>

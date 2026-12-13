@@ -8,8 +8,8 @@ import {
   str,
   num,
   useText,
-  type Save,
-} from "./operations";
+  
+} from "./fields";
 
 type Category = {
   slug: string;
@@ -502,3 +502,5 @@ export function Catalogue({
     </div>
   );
 }
+
+import type {Save} from "./operations";
