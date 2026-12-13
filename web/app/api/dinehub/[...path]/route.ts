@@ -39,7 +39,7 @@ function projectOrder(order: Order): Order {
     status: order.status,
     releaseAt: order.releaseAt,
     preparationEtaAt: order.preparationEtaAt,
-    items: order.items.map(({ menuItemId, name, quantity, status }) => ({ menuItemId, name, quantity, status })),
+    items: order.items.map(({ lineId, menuItemId, name, nameAr, quantity, status, notes, lineTotalPiastres, selectedOptions }) => ({ lineId, menuItemId, name, nameAr, quantity, status, notes, lineTotalPiastres, selectedOptions })),
   };
 }
 
