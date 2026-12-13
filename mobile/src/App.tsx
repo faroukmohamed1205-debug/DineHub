@@ -241,6 +241,19 @@ function CustomerApp() {
     return true;
   }, [history.length]);
 
+  /**
+   * The order route, owned once.
+   *
+   * `nav.openOrder` is optional because a nav built for a screen that never
+   * tracks an order has nothing to point at, so calling it through the nav is a
+   * maybe-call. Both the nav literal and the storefront's tracking hand-off use
+   * this one callback instead: the app shell is the only place that knows the
+   * order screen, and a tap can never be silently dropped.
+   */
+  const openOrder = useCallback((target: { slug: string; orderId: string }) => {
+    push({ name: 'order', slug: target.slug, orderId: target.orderId });
+  }, [push]);
+
   const signOut = useCallback(() => {
     void logout.run(async () => {
       try {
@@ -256,7 +269,7 @@ function CustomerApp() {
     openExplore: options => setHistory([{ name: 'explore', query: options?.query, mood: options?.mood }]),
     openRestaurant: target => push({ name: 'restaurant', target }),
     openMenu: (branchId, branchName, slug) => push({ name: 'menu', branchId, branchName, slug }),
-    openOrder: target => push({ name: 'order', slug: target.slug, orderId: target.orderId }),
+    openOrder,
     openStorefront: () => push({ name: 'storefront' }),
     openBookings: () => setHistory([{ name: 'bookings' }]),
     openReservationList: () => push({ name: 'reservations' }),
@@ -266,7 +279,7 @@ function CustomerApp() {
     openLogin: () => push({ name: 'login' }),
     reserve: (branch, search) => push({ name: 'tables', branch, search }),
     signOut,
-  }), [push, signOut]);
+  }), [openOrder, push, signOut]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -382,7 +395,7 @@ function CustomerApp() {
           <GuestMenu
             token={token}
             onBook={() => nav.openExplore()}
-            onTrack={target => nav.openOrder(target)}
+            onTrack={openOrder}
           />
         );
         break;
