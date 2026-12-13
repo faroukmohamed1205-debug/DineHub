@@ -34,6 +34,7 @@ import { useFavorites } from '../favorites';
 import { Field } from '../Field';
 import { enabled } from '../flags';
 import { MBadge, MButton, MCard, MChip, MEmpty, MError, MLoading, MOffline, MPriceRange, MRow, MRating, MSection, T } from '../kit';
+import { menuText } from '../menu-copy';
 import type { MarketplaceNav, RestaurantRef } from '../nav';
 import { useMarketplace } from '../provider';
 
@@ -61,6 +62,10 @@ const NO_TABLES: Table[] = [];
  * knows which restaurant this is. A profile opened from the id-only catalog has no
  * slug to give, and then none is invented.
  *
+ * The favourite button hands that same slug to the favourites provider, because a
+ * guest list stores the restaurant the directory serves: a signed-out customer on
+ * a profile with no slug gets the honest line instead of a tap that saves nothing.
+ *
  * Cancellation policy and reviews have no route, so both keep their flag and print
  * the honest line rather than an invented policy or a synthesised rating.
  */
@@ -72,6 +77,7 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
   const directory = enabled(features, 'directory');
   const slug = 'slug' in target ? target.slug : undefined;
   const requestedId = 'restaurantId' in target ? target.restaurantId : undefined;
+  const guest = favorites.mode === 'signed-out';
 
   const detailLoad = useCallback(
     (signal: AbortSignal) => (directory && slug
@@ -165,6 +171,7 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
   const title = pick(name, language);
   const monogram = title.trim().slice(0, 1) || '\u00b7';
   const favourite = restaurantId ? favorites.has(restaurantId) : false;
+  const canToggle = restaurantId !== undefined && !(guest && slug === undefined);
   const mapUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(selected.address);
   const today = weekdayIndex(timeZone);
   const place = detail.data
@@ -222,14 +229,21 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
           {detail.data?.available === false ? <MBadge label={t('card.notBookable')} tone="warning" /> : null}
         </MRow>
 
-        {restaurantId ? (
+        {canToggle && restaurantId ? (
           <MButton
             label={favourite ? t('home.removeFavorite') : t('home.saveFavorite')}
             variant="secondary"
-            onPress={() => { void favorites.toggle(restaurantId); }}
+            onPress={() => { void favorites.toggle(restaurantId, slug); }}
           />
         ) : null}
-        {favourite ? <T tone="caption" muted>{t('favorites.savedToAccount')}</T> : null}
+        {restaurantId !== undefined && !canToggle ? (
+          <T tone="caption" muted>{menuText('favorites.needListing', language)}</T>
+        ) : null}
+        {favourite ? (
+          <T tone="caption" muted>
+            {guest ? menuText('favorites.savedToDevice', language) : t('favorites.savedToAccount')}
+          </T>
+        ) : null}
 
         {branches.length > 1 ? (
           <>
