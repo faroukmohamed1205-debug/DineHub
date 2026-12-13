@@ -15,10 +15,15 @@ import './legacy-flows.test';
 import './menu.test';
 import './menu-route.test';
 import './menu-cart.test';
+import './menu-cart-edit.test';
 import './order-lines.test';
+import './order-tracking.test';
 import './orders.test';
 import './order-flow.test';
 import './favorites-ownership.test';
+import './isolation.test';
+import './restaurant-switch.test';
+import './storefront.test';
 import { run } from './harness';
 
 void run();

@@ -107,8 +107,21 @@ export function lineNote(line: OrderLine): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+/**
+ * The money a line is read from.
+ *
+ * A row written before the migration may have no served line total at all, so
+ * the input is stated structurally rather than as a full OrderLine: the served
+ * total wins whenever it is there, and nothing else is ever sent back.
+ */
+export type OrderLinePricing = {
+  lineTotalPiastres?: number;
+  unitPricePiastres: number;
+  quantity: number;
+};
+
 /** The server's line total; falls back only when a row omits it. */
-export function lineTotal(line: OrderLine): number {
+export function lineTotal(line: OrderLinePricing): number {
   if (typeof line.lineTotalPiastres === 'number') return line.lineTotalPiastres;
   return line.unitPricePiastres * line.quantity;
 }
