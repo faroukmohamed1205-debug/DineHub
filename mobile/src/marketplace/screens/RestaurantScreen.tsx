@@ -95,7 +95,7 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
   const entry = (catalog.data ?? NO_ENTRIES).find(item => item.restaurant.id === requestedId);
 
   const branchLoad = useCallback(
-    (signal: AbortSignal) => (detail.data ? readBranch(detail.data.branchId, signal) : Promise.resolve<Branch | null>(null)),
+    (signal: AbortSignal) => (detail.data ? readBranch(detail.data, signal) : Promise.resolve<Branch | null>(null)),
     [detail.data],
   );
   const branch = useRead(branchLoad, 120000);

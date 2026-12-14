@@ -174,7 +174,7 @@ export function ExploreScreen({
   const availabilityLoad = useCallback(
     (signal: AbortSignal) => (directory
       ? (branchIds.length > 0
-        ? readAvailabilityByBranchId(branchIds, slot, pageSize, mood, signal)
+        ? readAvailabilityByBranchId(branchIds, slot, pageSize, mood, signal, Object.fromEntries(shown.map(row => [row.branchId, row.slug])))
         : Promise.resolve<AvailabilityByBranch>({}))
       : readAvailabilityByBranch(legacyBranches, slot, pageSize, mood, signal)),
     [directory, branchIds, slot, pageSize, mood, legacyBranches],

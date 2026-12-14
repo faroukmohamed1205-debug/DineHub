@@ -141,7 +141,7 @@ export function HomeScreen({ token, nav }: { token?: string; nav: MarketplaceNav
   );
   const availabilityLoad = useCallback(
     (signal: AbortSignal) => (branchIds.length > 0
-      ? readAvailabilityByBranchId(branchIds, slot, 2, undefined, signal)
+      ? readAvailabilityByBranchId(branchIds, slot, 2, undefined, signal, Object.fromEntries(visible.map(row => [row.branchId, row.slug ?? ''])))
       : Promise.resolve<AvailabilityByBranch>({})),
     [branchIds, slot],
   );

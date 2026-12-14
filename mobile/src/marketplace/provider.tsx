@@ -40,7 +40,7 @@ const MarketplaceContext = createContext<Value | null>(null);
 export function MarketplaceProvider({ children }: { children: ReactNode }) {
   const { language, setLanguage } = useTheme();
   return (
-    <I18nProvider key={language} initialLanguage={language} onLanguageChange={setLanguage}>
+    <I18nProvider initialLanguage={language} onLanguageChange={setLanguage}>
       <Bridge>{children}</Bridge>
     </I18nProvider>
   );

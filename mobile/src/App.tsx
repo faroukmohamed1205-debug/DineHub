@@ -25,7 +25,8 @@ import { clearPlan, parseStoredSession, sessionExpired, type ClearReason } from 
 import { TabBar } from './marketplace/TabBar';
 import { GuestMenu } from './Menu';
 import { Booking, MyReservations, Preorder, useAction } from './Reservations';
-import { ThemeProvider } from './theme';
+import { selectTenant } from './api';
+import { ThemeProvider, useTheme } from './theme';
 
 type DetailScreen = { name: 'detail'; branch: Branch; table: Table; search: Search };
 type Screen =
@@ -203,24 +204,29 @@ function Capabilities({ token, children }: { token?: string; children: ReactNode
 }
 
 export default function App() {
+  const [target, switchTo] = useState<RestaurantRef>();
+  const changeTenant = useCallback((next: RestaurantRef) => {
+    if (next.slug) { selectTenant(next.slug); switchTo(next); }
+  }, []);
   return (
     <SafeAreaProvider>
-      <ThemeProvider>
+      <ThemeProvider key={target?.slug}>
         <MarketplaceProvider>
-          <CustomerApp />
+          <CustomerApp target={target} changeTenant={changeTenant} />
         </MarketplaceProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
-function CustomerApp() {
+function CustomerApp({target, changeTenant}: {target?:RestaurantRef; changeTenant:(next:RestaurantRef)=>void}) {
+  const { tenant } = useTheme();
   const {
     app, appName, ready: marketplaceReady, error: themeError, refresh: refreshTheme,
     scheme, language, setLanguage,
   } = useMarketplace();
   const { t } = useCopy();
-  const [history, setHistory] = useState<Screen[]>([HOME]);
+  const [history, setHistory] = useState<Screen[]>(target ? [HOME, {name:'restaurant', target}] : [HOME]);
   const screen = history[history.length - 1];
   const [session, setSession] = useState<Session>();
   const [ready, setReady] = useState(Platform.OS === 'web');
@@ -287,7 +293,13 @@ function CustomerApp() {
 
   const nav = useMemo<MarketplaceNav>(() => ({
     openExplore: options => setHistory(resetTo<Screen>({ name: 'explore', query: options?.query, mood: options?.mood })),
-    openRestaurant: target => push({ name: 'restaurant', target }),
+    openRestaurant: next => {
+      if (next.slug && next.slug !== tenant.slug) {
+        if (token) void request('/v1/sessions/current', {method:'DELETE', token}).catch(() => undefined);
+        clear();
+        changeTenant(next);
+      } else push({name:'restaurant',target:next});
+    },
     openMenu: (branchId, branchName, slug) => push({ name: 'menu', branchId, branchName, slug }),
     openOrder,
     openStorefront: () => push({ name: 'storefront' }),
@@ -299,10 +311,11 @@ function CustomerApp() {
     openLogin: () => push({ name: 'login' }),
     reserve: (branch, search) => push({ name: 'tables', branch, search }),
     signOut,
-  }), [openOrder, push, signOut]);
+  }), [openOrder, push, signOut, tenant.slug, token, clear, changeTenant]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
+    if (target) { setReady(true); return; }
     let active = true;
     SecureStore.getItemAsync(storageKey).then(value => {
       if (!active) return;

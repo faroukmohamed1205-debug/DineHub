@@ -70,3 +70,12 @@ test('a menu line still picks its copy by language', () => {
   const noStory: MenuItem = { id: 'item-2', name: 'Tea', description: 'Mint tea', pricePiastres: 3000, available: true };
   equal(menuCopy(noStory, 'en').story, 'Mint tea', 'the description is the fallback the existing menu uses');
 });
+
+import { scopedPath } from '../../api';
+test('tenant changes scope booking, login and payment reads without double-prefixing orders', () => {
+  for (const path of ['/v1/reservations', '/v1/sessions', '/v1/deposit-methods']) {
+    equal(scopedPath(path, 'other'), '/r/other' + path, 'tenant route');
+    equal(scopedPath(path), path, 'default route');
+  }
+  equal(scopedPath('/r/other/v1/orders', 'other'), '/r/other/v1/orders', 'explicit route');
+});

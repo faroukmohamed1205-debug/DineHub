@@ -197,7 +197,7 @@ export function withQuery(path: string, query?: Query): string {
 }
 
 export async function request<T>(path: string, { method = 'GET', body, token, key, signal, query }: Options = {}): Promise<T> {
-  if (!apiOrigin || !(demo && apiOrigin === 'http://localhost:8000') && !/^https:\/\/[^/\s?#]+\/?$/i.test(apiOrigin)) {
+  if (!apiOrigin || !(demo && ['http://localhost:8000', 'http://127.0.0.1:3101'].includes(apiOrigin)) && !/^https:\/\/[^/\s?#]+\/?$/i.test(apiOrigin)) {
     throw new ApiError('CONFIG', 'عنوان الخدمة مش متظبط. كلم الدعم.');
   }
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -212,7 +212,7 @@ export async function request<T>(path: string, { method = 'GET', body, token, ke
   signal?.addEventListener('abort', abort);
   const timeout = setTimeout(abort, 15000);
   try {
-    response = await fetch(apiOrigin.replace(/\/$/, '') + withQuery(path, query), {
+    response = await fetch(apiOrigin.replace(/\/$/, '') + withQuery(scopedPath(path, activeSlug), query), {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal, redirect: 'error',
     });
@@ -328,4 +328,13 @@ export function slotLabel(slot: Slot, timeZone = 'Africa/Cairo', language: Langu
   const start = new Date(slot.startAt);
   const end = new Date(slot.endAt);
   return formatter.formatRange ? formatter.formatRange(start, end) : formatter.format(start) + ' – ' + formatter.format(end);
+}
+
+// A tenant switch remounts the customer tree. Explicit /r paths are already scoped.
+let activeSlug: string | undefined;
+export function selectTenant(slug: string) {
+  activeSlug = slug;
+}
+export function scopedPath(path: string, slug?: string) {
+  return slug && path.startsWith('/v1/') ? tenantPath(slug, path) : path;
 }

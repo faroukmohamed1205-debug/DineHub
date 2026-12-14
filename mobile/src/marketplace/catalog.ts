@@ -1,5 +1,5 @@
 import {
-  availabilityPath,
+  availabilityPath, tenantPath,
   DEFAULT_SITTING_MINUTES,
   list,
   readAll,
@@ -291,9 +291,11 @@ export async function readCatalog(signal: AbortSignal): Promise<CatalogEntry[]> 
 export const readBranches = (restaurantId: string, signal: AbortSignal) =>
   list<Branch>('/v1/restaurants/' + restaurantId + '/branches', { signal });
 
-/** GET /v1/branches/{id} — one Branch object, not a paged list. */
-export const readBranch = (branchId: string, signal: AbortSignal) =>
-  request<Branch>('/v1/branches/' + branchId, { signal });
+/** Resolve the listed branch through the existing paged restaurant resource. */
+export async function readBranch(listing: DirectoryRestaurant, signal: AbortSignal) {
+  const rows = await list<Branch>(tenantPath(listing.slug, '/v1/restaurants/' + listing.restaurantId + '/branches'), {signal});
+  return rows.find(row => row.id === listing.branchId) ?? null;
+}
 
 export const readMenu = (branchId: string, signal: AbortSignal) =>
   list<MenuItem>('/v1/branches/' + branchId + '/menu', { signal });
@@ -325,12 +327,15 @@ export async function readAvailabilityByBranchId(
   partySize: number,
   mood: Mood | undefined,
   signal: AbortSignal,
+  scopes: Record<string,string> = {},
 ): Promise<AvailabilityByBranch> {
   const result: AvailabilityByBranch = {};
   for (const branchId of branchIds) {
     if (signal.aborted) return result;
     try {
-      result[branchId] = await readAvailabilityForBranch(branchId, slot, partySize, mood, signal);
+      result[branchId] = scopes[branchId]
+        ? await list<Table>(tenantPath(scopes[branchId], availabilityPath(branchId, slot, partySize, mood)), {signal})
+        : await readAvailabilityForBranch(branchId, slot, partySize, mood, signal);
     } catch {
       result[branchId] = null;
     }

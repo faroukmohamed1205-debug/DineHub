@@ -296,7 +296,8 @@ export function I18nProvider({
   initialLanguage?: Language;
   onLanguageChange?: (next: Language) => void;
 }) {
-  const [language, setLanguageState] = useState<Language>(initialLanguage);
+  const [localLanguage, setLanguageState] = useState<Language>(initialLanguage);
+  const language = onLanguageChange ? initialLanguage : localLanguage;
 
   const setLanguage = useCallback(
     (next: Language) => {
