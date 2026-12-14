@@ -132,11 +132,9 @@ jobs:
         run: npm run icons
       - name: Typecheck
         run: npm run typecheck
-      # The runner lands separately in #61. A present runner must pass.
       - name: Marketplace regression tests
         if: >-
-          !cancelled() && steps.mobile_install.outcome == 'success' &&
-          hashFiles('mobile/scripts/marketplace-tests.mjs') != ''
+          !cancelled() && steps.mobile_install.outcome == 'success'
         run: npm run test:marketplace
 
   web:
