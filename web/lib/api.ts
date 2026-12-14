@@ -1,8 +1,9 @@
-export type Role = "manager" | "reception" | "kitchen";
+export type Role = "owner" | "manager" | "reception" | "kitchen";
 export type Session = {
+  refreshToken?: string;
   sessionToken: string;
   expiresAt: string;
-  principal: { type: "staff"; staffId: string; branchId: string; role: Role };
+  principal: { type: "staff"; staffId?: string; branchId: string; role: Role };
 };
 export type Page<T> = { items: T[]; nextCursor: string | null };
 export type Restaurant = { id: string; name: string };
@@ -108,7 +109,7 @@ export async function api<T>(path: string, options: {
   if (options.token) headers.set("Authorization", `Bearer ${options.token}`);
   if (options.key) headers.set("Idempotency-Key", options.key);
   if (options.body) headers.set("Content-Type", "application/json");
-  const response = await fetch(`/api/dinehub/${path}`, {
+  const response = await fetch(`${apiRoot()}/${path}`, {
     method: options.method ?? "GET",
     body: options.body ? JSON.stringify(options.body) : undefined,
     headers,
@@ -164,4 +165,9 @@ export function money(piastres: number, language: "ar" | "en" = "ar") {
   return format.formatToParts(amount / 100n).map(part =>
     part.type === "fraction" ? fraction.format(amount % 100n) : part.value
   ).join("");
+}
+
+export function apiRoot() {
+  const tenant = window.location.pathname.match(/^\/r\/([a-z0-9-]+)\//);
+  return "/api/dinehub" + (tenant ? "/r/" + tenant[1] : "");
 }

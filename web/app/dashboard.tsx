@@ -3,6 +3,7 @@
 import { OrderLine } from "./order-line";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { apiRoot } from "../lib/api";
 import {
   api, ApiError, describe, money,
   type Branch, type Order, type OrderStatus, type ReservationStatus, type Session,
@@ -167,7 +168,7 @@ function Receipt({ url, token }: { url: string | null; token: string }) {
     if (!url || !url.startsWith("/")) return;
     const controller = new AbortController();
     let objectUrl = "";
-    fetch(`/api/dinehub${url}`, {
+    fetch(`${apiRoot()}${url.replace(/^\/v1/, "")}`, {
       headers: { Authorization: `Bearer ${token}` }, signal: controller.signal, cache: "no-store",
     }).then(response => {
       if (!response.ok) throw new Error(String(response.status));

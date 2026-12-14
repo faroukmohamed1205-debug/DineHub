@@ -39,6 +39,7 @@ export function useLive<T>(
           try {
             const data = await load(current.signal);
             if (!stopped && !current.signal.aborted) {
+              setConnection("online");
               setSnapshot(data);
               setError("");
             }
@@ -48,6 +49,7 @@ export function useLive<T>(
               onExpired();
               return;
             }
+            if (session.refreshToken) setConnection("offline");
             setError(describe(error));
           }
         }
@@ -117,8 +119,15 @@ export function useLive<T>(
     }
 
     refreshRef.current = () => void invalidate();
-    connect();
+    // The Next websocket rewrite has no /r/{slug} routing context.
+    const polling = !!session.refreshToken || location.pathname.startsWith("/r/");
+    if (polling) {
+      subscribed = true;
+      void invalidate();
+    } else connect();
+    const poll = polling ? setInterval(invalidate, 8000) : undefined;
     return () => {
+      clearInterval(poll);
       stopped = true;
       clearTimeout(reconnect);
       clearTimeout(handshake);
