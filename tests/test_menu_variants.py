@@ -82,6 +82,15 @@ async def test_two_coffees_and_kitchen_line_identity(client, monkeypatch):
         changed = await client.patch(route + key, json={"status": "preparing"}, headers=auth(kitchen))
         assert changed.status_code == status, changed.text
     assert [i["status"] for i in changed.json()["items"]] == ["preparing", "placed"]
+    for index, state, expected in [
+        (0, "ready", ["ready", "placed"]),
+        (1, "preparing", ["ready", "preparing"]),
+        (1, "ready", ["ready", "ready"]),
+    ]:
+        response = await client.patch(route + order["items"][index]["lineId"],
+                                      json={"status": state}, headers=auth(kitchen))
+        assert response.status_code == 200, response.text
+        assert [i["status"] for i in response.json()["items"]] == expected
     with pytest.raises(asyncpg.CheckViolationError):
         await app.state.db.execute("UPDATE order_items SET quantity=3 WHERE order_id=$1", UUID(order["id"]))
 

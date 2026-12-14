@@ -1,10 +1,12 @@
 "use client";
 
+import { OrderLine } from "./order-line";
+
 import { useEffect, useState, type ReactNode } from "react";
 import { apiRoot } from "../lib/api";
 import {
   api, ApiError, describe, money,
-  type Branch, type OrderStatus, type ReservationStatus, type Session,
+  type Branch, type Order, type OrderStatus, type ReservationStatus, type Session,
 } from "../lib/api";
 
 // The aggregate endpoint returns the whole record, not the narrow projection the
@@ -63,7 +65,7 @@ type DashboardOrder = {
   preparationEtaAt: string | null;
   tableLabel: string | null;
   zone: string | null;
-  items: { menuItemId: string; name: string; quantity: number; status: "placed" | "preparing" | "ready" }[];
+  items: Order["items"];
 };
 
 type DashboardTable = {
@@ -389,8 +391,8 @@ export function Dashboard({ session, branch, onExpired }: { session: Session; br
                 </p>
                 <ul className="text-sm text-muted">
                   {row.items.map(item => (
-                    <li key={item.menuItemId}>
-                      {item.name} × {item.quantity.toLocaleString("ar-EG")} · {orderLabels[item.status]}
+                    <li key={item.lineId}>
+                      <OrderLine item={item} /> {orderLabels[item.status]}
                     </li>
                   ))}
                 </ul>

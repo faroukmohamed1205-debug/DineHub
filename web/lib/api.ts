@@ -80,7 +80,16 @@ export type Order = {
   status: OrderStatus;
   releaseAt: string;
   preparationEtaAt: string | null;
-  items: { menuItemId: string; name: string; quantity: number; status: "placed" | "preparing" | "ready" }[];
+  items: {
+    lineId: string;
+    nameAr: string | null;
+    notes: string | null;
+    lineTotalPiastres: number;
+    selectedOptions: {
+      groupId: string; groupAr: string; groupEn: string;
+      id: string; labelAr: string; labelEn: string;
+    }[];
+    menuItemId: string; name: string; quantity: number; status: "placed" | "preparing" | "ready" }[];
 };
 
 export class ApiError extends Error {

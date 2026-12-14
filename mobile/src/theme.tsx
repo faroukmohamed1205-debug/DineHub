@@ -2,6 +2,8 @@ import { createContext, ReactNode, useContext, useEffect, useMemo, useState } fr
 import { Platform, useColorScheme } from 'react-native';
 import { readPreference, writePreference } from './preferences';
 import { request } from './api';
+import { resolveScheme } from './design';
+import type { ThemePreference } from './design';
 
 export type Theme = {
   logoUrl: string | null;
@@ -65,9 +67,13 @@ type Mode = 'light' | 'dark';
 type Value = {
   language: Language;
   dark: boolean;
+  /** What the customer chose: auto follows the phone and is the default. */
+  modePreference: ThemePreference;
   preferencesReady: boolean;
   toggleLanguage: () => void;
+  setLanguage: (next: Language) => void;
   toggleMode: () => void;
+  setModePreference: (next: ThemePreference) => void;
   tenant: Tenant;
   theme: Theme;
   isDefault: boolean;
@@ -76,24 +82,28 @@ type Value = {
   refresh: () => void;
 };
 const ThemeContext = createContext<Value>({
-  language: 'ar', dark: false, preferencesReady: false,
-  toggleLanguage: () => undefined, toggleMode: () => undefined,
+  language: 'ar', dark: false, modePreference: 'auto', preferencesReady: false,
+  toggleLanguage: () => undefined, setLanguage: () => undefined,
+  toggleMode: () => undefined, setModePreference: () => undefined,
   tenant: FALLBACK_TENANT, theme: DEFAULT_THEME, isDefault: true, ready: false, error: false, refresh: () => undefined,
 });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const deviceMode = useColorScheme();
+  // undefined means auto: the customer has not overridden the phone's setting.
   const [mode, setMode] = useState<Mode>();
-  const [language, setLanguage] = useState<Language>('ar');
+  const [language, setLanguageState] = useState<Language>('ar');
   const [preferencesReady, setPreferencesReady] = useState(false);
-  const dark = (mode ?? deviceMode) === 'dark';
+  const modePreference: ThemePreference = mode ?? 'auto';
+  const dark = resolveScheme(modePreference, deviceMode) === 'dark';
 
   useEffect(() => {
     let active = true;
     void Promise.all([readPreference('dh-mode'), readPreference('dh-language')]).then(([savedMode, savedLanguage]) => {
       if (!active) return;
       if (savedMode === 'light' || savedMode === 'dark') setMode(savedMode);
-      if (savedLanguage === 'en') setLanguage(savedLanguage);
+      if (savedMode === 'auto') setMode(undefined);
+      if (savedLanguage === 'en') setLanguageState(savedLanguage);
       setPreferencesReady(true);
     });
     return () => { active = false; };
@@ -130,15 +140,23 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     for (const [name, value] of Object.entries(cssVariables(theme))) style.setProperty(name, value);
   }, [theme, language, dark]);
   const value = useMemo<Value>(() => ({
-    language, dark, preferencesReady,
+    language, dark, modePreference, preferencesReady,
     toggleLanguage: () => {
       const next = language === 'ar' ? 'en' : 'ar';
-      setLanguage(next);
+      setLanguageState(next);
+      void writePreference('dh-language', next);
+    },
+    setLanguage: (next: Language) => {
+      setLanguageState(next);
       void writePreference('dh-language', next);
     },
     toggleMode: () => {
       const next = dark ? 'light' : 'dark';
       setMode(next);
+      void writePreference('dh-mode', next);
+    },
+    setModePreference: (next: ThemePreference) => {
+      setMode(next === 'auto' ? undefined : next);
       void writePreference('dh-mode', next);
     },
     tenant: payload ? { slug: payload.slug, name: payload.name } : FALLBACK_TENANT,
@@ -147,7 +165,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     ready: payload !== undefined,
     error,
     refresh: () => setRevision(current => current + 1),
-  }), [payload, theme, error, language, dark, preferencesReady]);
+  }), [payload, theme, error, language, dark, modePreference, preferencesReady]);
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
