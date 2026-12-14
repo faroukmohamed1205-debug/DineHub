@@ -126,11 +126,16 @@ jobs:
           cache: npm
           cache-dependency-path: mobile/package-lock.json
       - name: Install dependencies
+        id: mobile_install
         run: npm ci
       - name: Generate icon PNGs
         run: npm run icons
       - name: Typecheck
         run: npm run typecheck
+      - name: Marketplace regression tests
+        if: >-
+          !cancelled() && steps.mobile_install.outcome == 'success'
+        run: npm run test:marketplace
 
   web:
     name: Staff web checks
