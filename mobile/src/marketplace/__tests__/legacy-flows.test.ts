@@ -79,3 +79,15 @@ test('tenant changes scope booking, login and payment reads without double-prefi
   }
   equal(scopedPath('/r/other/v1/orders', 'other'), '/r/other/v1/orders', 'explicit route');
 });
+
+import { strings } from '../strings';
+import { menuText } from '../menu-copy';
+test('explore filters are bilingual and branch names never claim to be payment instructions', () => {
+  for (const lang of ['ar', 'en'] as const) {
+    for (const key of ['explore.anyCuisine', 'explore.anyPrice']) {
+      equal(Boolean(strings[lang][key]), true, key);
+    }
+  }
+  equal(menuText('payment.title', 'en'), 'Order branch', 'branch label');
+  equal(menuText('payment.title', 'ar'), 'فرع الطلب', 'Arabic branch label');
+});

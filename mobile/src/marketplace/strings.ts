@@ -8,6 +8,8 @@ import type { Language } from '../theme';
  */
 export const strings: Record<Language, Record<string, string>> = {
   ar: {
+    'explore.anyCuisine': 'كل المطابخ',
+    'explore.anyPrice': 'كل الأسعار',
     'common.retry': 'حاول تاني',
     'common.cancel': 'إلغاء',
     'common.close': 'إغلاق',
@@ -129,6 +131,8 @@ export const strings: Record<Language, Record<string, string>> = {
     'profile.unavailableBody': 'حسابات العملاء مش مفعّلة على السيرفر دلوقتي.',
   },
   en: {
+    'explore.anyCuisine': 'All cuisines',
+    'explore.anyPrice': 'All prices',
     'common.retry': 'Try again',
     'common.cancel': 'Cancel',
     'common.close': 'Close',

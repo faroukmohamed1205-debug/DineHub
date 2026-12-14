@@ -129,7 +129,7 @@ const ORDER_COPY: Record<string, Entry> = {
   'track.empty': { ar: 'مفيش أصناف في الطلب ده.', en: 'This order has no lines.' },
 
   // The payment destination belongs to the restaurant whose order it is.
-  'payment.title': { ar: 'العربون بيتحول على', en: 'The deposit goes to' },
+  'payment.title': { ar: 'فرع الطلب', en: 'Order branch' },
   'payment.otherRestaurant': {
     ar: 'العربون بيتحول على حساب المطعم اللي بتحجز فيه، مش على مطعم تاني.',
     en: 'The deposit goes to the restaurant you are booking, never to another one.',
