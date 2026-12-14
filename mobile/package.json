@@ -10,7 +10,8 @@
     "web": "expo start --web --port 3000",
     "icons": "node scripts/make-icons.mjs",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit --noUnusedLocals --noUnusedParameters --noImplicitReturns --noFallthroughCasesInSwitch"
+    "lint": "tsc --noEmit --noUnusedLocals --noUnusedParameters --noImplicitReturns --noFallthroughCasesInSwitch",
+    "test:marketplace": "node scripts/marketplace-tests.mjs"
   },
   "dependencies": {
     "expo": "~54.0.0",
