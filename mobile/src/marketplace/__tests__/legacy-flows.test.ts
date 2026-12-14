@@ -91,3 +91,12 @@ test('explore filters are bilingual and branch names never claim to be payment i
   equal(menuText('payment.title', 'en'), 'Order branch', 'branch label');
   equal(menuText('payment.title', 'ar'), 'فرع الطلب', 'Arabic branch label');
 });
+
+import { receiptPayload } from '../../receipt';
+test('receipt submission sends one supported representation and rejects oversized files', () => {
+  const image = 'data:image/png;base64,YQ==';
+  equal(receiptPayload(image)?.receiptImage, image, 'inline image');
+  equal(receiptPayload('https://example.org/r')?.receiptImageUrl, 'https://example.org/r', 'link');
+  equal(receiptPayload('data:image/png;base64,' + 'A'.repeat(48000)), null, 'limit');
+  equal(receiptPayload('data:text/html;base64,YQ=='), null, 'format');
+});
