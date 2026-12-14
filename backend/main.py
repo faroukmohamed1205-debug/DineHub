@@ -16,14 +16,19 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
 from . import auth, dashboard, orders, payments, platform_api, reservations, theme, transfers, websocket
+from .catalogue import router as catalogue_router
 from .authorization import AuthorizationMiddleware, load_enforcer
 from .config import is_production
+from .directory import listings, router as directory_router
 from .core import Problem, error_response, log
+from . import accounts
 from .middleware import TenantMiddleware
+from .onboarding import router as onboarding_router
 from .receipt_retention import retention_days
 from .repository import TenantRepository, pii_key
 from .security import signing_secret
 from .tenancy import TenantDirectory
+from .management import router as management_router
 from .worker import background
 
 
@@ -71,6 +76,7 @@ def create_app(*, dev_auth: bool = False) -> FastAPI:
         lifespan=lifespan, redirect_slashes=False, docs_url=None, redoc_url=None, openapi_url=None,
     )
     for router in (
+        accounts.router,
         reservations.router, orders.router, payments.router, transfers.router, theme.router,
         auth.router, platform_api.router, websocket.router, dashboard.router,
     ):
@@ -80,9 +86,14 @@ def create_app(*, dev_auth: bool = False) -> FastAPI:
     # serves the guest app, the staff dashboard and the API alike. They are public:
     # see PUBLIC_PREFIXES in tenancy.py.
     application.mount("/assets", StaticFiles(directory=Path(__file__).with_name("assets")), name="assets")
+    application.include_router(catalogue_router)
+    application.include_router(directory_router)
+    application.state.directory_listings = listings
+    application.include_router(onboarding_router)
 
     # Tenant resolution wraps every request; the single ABAC check runs inside it.
     # The last middleware added is the outermost, so Tenant is added after Authorization.
+    application.include_router(management_router)
     application.add_middleware(AuthorizationMiddleware)
     application.add_middleware(TenantMiddleware)
 

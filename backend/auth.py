@@ -38,8 +38,8 @@ async def login(body: Credentials, request: Request):
             )
         else:
             member = await db.fetchrow(
-                """SELECT id, password_hash, role, branch_id FROM staff
-                   WHERE tenant_id = $1 AND email = $2 AND enabled""",
+                """SELECT id, password_hash, role, branch_id, auth_version FROM staff
+                   WHERE tenant_id = $1 AND email = $2 AND enabled FOR SHARE""",
                 repo.tenant.id, body.email,
             )
         if member is None or not member["password_hash"]:
@@ -58,7 +58,7 @@ async def login(body: Credentials, request: Request):
         )
         access = access_token(
             member["id"], role, repo.tenant.id,
-            actor_id=member["id"], branch_id=branch_id,
+            actor_id=member["id"], branch_id=branch_id, auth_version=0 if platform else member["auth_version"],
         )
     return {
         "accessToken": access,
@@ -83,7 +83,7 @@ async def refresh(body: RefreshInput, request: Request):
             await complete_rotation(db, previous["id"], digest, repo.tenant.id)
             if previous["staff_id"]:
                 member = await db.fetchrow(
-                    "SELECT id, role, branch_id FROM staff WHERE tenant_id = $1 AND id = $2 AND enabled",
+                    "SELECT id, role, branch_id, auth_version FROM staff WHERE tenant_id = $1 AND id = $2 AND enabled FOR SHARE",
                     repo.tenant.id, previous["staff_id"],
                 )
                 if member is None:
@@ -92,7 +92,7 @@ async def refresh(body: RefreshInput, request: Request):
             else:
                 role, branch_id, subject = "platform_admin", None, previous["platform_admin_id"]
             access = access_token(
-                subject, role, repo.tenant.id, actor_id=subject, branch_id=branch_id,
+                subject, role, repo.tenant.id, actor_id=subject, branch_id=branch_id, auth_version=member["auth_version"] if previous["staff_id"] else 0,
             )
     except TokenRejected:
         unauthorized()

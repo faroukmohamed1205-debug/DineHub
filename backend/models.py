@@ -75,6 +75,8 @@ class ReservationUpdate(Input):
 
 
 class OrderLine(Input):
+    selections: dict[str, list[str]] = Field(default_factory=dict, max_length=30)
+    notes: str | None = Field(None, max_length=500)
     menuItemId: UUID
     quantity: Annotated[StrictInt, Field(ge=1, le=99)]
 

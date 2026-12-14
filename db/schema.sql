@@ -516,6 +516,32 @@ CREATE TABLE order_items (
     FOREIGN KEY (tenant_id, order_id) REFERENCES orders (tenant_id, id),
     FOREIGN KEY (tenant_id, menu_item_id) REFERENCES menu_items (tenant_id, id)
 );
+-- 0005_order_variants.sql
+ALTER TABLE menu_items ADD COLUMN sold_out_until timestamptz;
+ALTER TABLE order_items
+    ADD COLUMN line_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    ADD COLUMN item_name_ar text,
+    ADD COLUMN selected_options jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(selected_options)='array'),
+    ADD COLUMN additional_piastres piastres NOT NULL DEFAULT 0,
+    ADD COLUMN notes text CHECK(length(notes)<=500),
+    DROP CONSTRAINT order_items_pkey,
+    ADD PRIMARY KEY(order_id,line_id);
+CREATE INDEX order_item_lookup ON order_items(tenant_id,order_id,menu_item_id);
+
+CREATE FUNCTION preserve_line_snapshot() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF ROW(NEW.tenant_id,NEW.order_id,NEW.line_id,NEW.menu_item_id,NEW.item_name,NEW.item_name_ar,
+           NEW.quantity,NEW.unit_price_piastres,NEW.additional_piastres,NEW.selected_options,NEW.notes,NEW.prep_minutes)
+       IS DISTINCT FROM
+       ROW(OLD.tenant_id,OLD.order_id,OLD.line_id,OLD.menu_item_id,OLD.item_name,OLD.item_name_ar,
+           OLD.quantity,OLD.unit_price_piastres,OLD.additional_piastres,OLD.selected_options,OLD.notes,OLD.prep_minutes)
+    THEN
+        RAISE EXCEPTION 'Order snapshots are immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER immutable_line BEFORE UPDATE ON order_items FOR EACH ROW EXECUTE FUNCTION preserve_line_snapshot();
+
 CREATE INDEX order_items_by_tenant ON order_items (tenant_id);
 
 CREATE TABLE payments (
@@ -695,12 +721,163 @@ CREATE POLICY audit_events_platform_read ON audit_events FOR SELECT
 
 GRANT USAGE ON SCHEMA public TO dinehub_app, dinehub_migrator;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO dinehub_app;
+CREATE TABLE IF NOT EXISTS directory_profiles (
+    tenant_id uuid PRIMARY KEY REFERENCES tenants,
+    branch_id uuid NOT NULL,
+    published boolean NOT NULL DEFAULT false,
+    accepting_reservations boolean NOT NULL DEFAULT false,
+    profile jsonb NOT NULL CHECK (jsonb_typeof(profile)='object'),
+    FOREIGN KEY (tenant_id,branch_id) REFERENCES branches(tenant_id,id)
+);
+ALTER TABLE directory_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE directory_profiles FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON directory_profiles;
+CREATE POLICY tenant_isolation ON directory_profiles
+    USING (tenant_id=NULLIF(current_setting('app.tenant_id',true),'')::uuid)
+    WITH CHECK (tenant_id=NULLIF(current_setting('app.tenant_id',true),'')::uuid);
+REVOKE ALL ON directory_profiles FROM dinehub_app;
+GRANT SELECT ON directory_profiles TO dinehub_app;
 GRANT SELECT ON tenants, platform_admins TO dinehub_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO dinehub_app;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO dinehub_app;
 -- Audit history is append-only for the application role too.
 REVOKE UPDATE, DELETE ON audit_events FROM dinehub_app;
+-- 0004_management.sql
+ALTER TABLE staff ADD COLUMN auth_version integer NOT NULL DEFAULT 0,
+    ADD COLUMN invite_digest bytea, ADD COLUMN invite_until timestamptz;
+CREATE UNIQUE INDEX staff_invite_token ON staff(invite_digest) WHERE invite_digest IS NOT NULL;
+ALTER TABLE branches ADD COLUMN paused_until timestamptz;
+CREATE FUNCTION manage_directory(actor uuid, branch uuid, details jsonb, publish boolean, accepting boolean)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+    IF publish IS NOT NULL THEN
+        IF current_setting('app.platform',true) IS DISTINCT FROM 'on' OR
+           NOT EXISTS(SELECT FROM platform_admins WHERE id=actor AND enabled) THEN
+            RAISE insufficient_privilege;
+        END IF;
+        UPDATE directory_profiles SET published=publish WHERE branch_id=branch;
+    ELSIF details IS NOT NULL THEN
+        IF NOT EXISTS(SELECT FROM staff WHERE id=actor AND enabled AND role='owner') THEN
+            RAISE insufficient_privilege;
+        END IF;
+        INSERT INTO directory_profiles(tenant_id,branch_id,profile) VALUES(current_tenant(),branch,details)
+        ON CONFLICT(tenant_id) DO UPDATE SET profile=excluded.profile,branch_id=excluded.branch_id,published=false;
+    ELSE
+        IF NOT EXISTS(SELECT FROM staff WHERE id=actor AND enabled AND
+            (role='owner' OR (role='manager' AND branch_id=branch))) THEN
+            RAISE insufficient_privilege;
+        END IF;
+        UPDATE directory_profiles SET accepting_reservations=accepting WHERE branch_id=branch;
+    END IF;
+END $$;
+REVOKE ALL ON FUNCTION manage_directory(uuid,uuid,jsonb,boolean,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION manage_directory(uuid,uuid,jsonb,boolean,boolean) TO dinehub_app;
+
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO dinehub_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO dinehub_app;
 
+CREATE TABLE IF NOT EXISTS customer_accounts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    phone_digest bytea UNIQUE CHECK (octet_length(phone_digest)=32),
+    phone_enc bytea,
+    name_enc bytea,
+    locale text NOT NULL DEFAULT 'ar' CHECK (locale IN ('ar','en')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    deleted_at timestamptz,
+    CHECK ((deleted_at IS NULL AND phone_enc IS NOT NULL AND phone_digest IS NOT NULL)
+        OR (deleted_at IS NOT NULL AND phone_enc IS NULL AND phone_digest IS NULL AND name_enc IS NULL))
+);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS phone_verified_at timestamptz;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS account_id uuid REFERENCES customer_accounts,
+    ADD COLUMN IF NOT EXISTS verified_at timestamptz,
+    ADD COLUMN IF NOT EXISTS erased_at timestamptz,
+    ALTER COLUMN phone_enc DROP NOT NULL;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='customers'::regclass AND conname='customer_erasure') THEN
+        ALTER TABLE customers ADD CONSTRAINT customer_erasure CHECK (
+            (erased_at IS NULL AND phone_enc IS NOT NULL AND (account_id IS NULL OR verified_at IS NOT NULL))
+            OR (erased_at IS NOT NULL AND phone_enc IS NULL AND name_enc IS NULL AND email_enc IS NULL
+                AND verified_at IS NULL AND account_id IS NULL));
+    END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS customers_account ON customers(tenant_id,account_id) WHERE account_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS customer_favorites (
+    account_id uuid REFERENCES customer_accounts,
+    restaurant_id uuid REFERENCES restaurants,
+    PRIMARY KEY(account_id,restaurant_id)
+);
+ALTER TABLE customer_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_accounts FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS account_owner ON customer_accounts;
+CREATE POLICY account_owner ON customer_accounts
+    USING (id=NULLIF(current_setting('app.account_id',true),'')::uuid
+        OR phone_digest=decode(NULLIF(current_setting('app.account_digest',true),''),'hex'));
+ALTER TABLE customer_favorites ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_favorites FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS favorite_owner ON customer_favorites;
+CREATE POLICY favorite_owner ON customer_favorites
+    USING (account_id=NULLIF(current_setting('app.account_id',true),'')::uuid);
+GRANT SELECT, INSERT, UPDATE ON customer_accounts TO dinehub_app;
+GRANT SELECT, INSERT, DELETE ON customer_favorites TO dinehub_app;
+REVOKE DELETE ON customer_accounts FROM dinehub_app;
+
+-- 0003_onboarding.sql
+CREATE TABLE onboarding_drafts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug tenant_slug UNIQUE NOT NULL,
+    created_by uuid NOT NULL REFERENCES platform_admins,
+    revision integer NOT NULL DEFAULT 1,
+    state text NOT NULL DEFAULT 'draft' CHECK (state IN ('draft','pending_review','approved','active','suspended','rejected')),
+    payload jsonb NOT NULL DEFAULT '{}',
+    destination_approved boolean NOT NULL DEFAULT false,
+    venue uuid UNIQUE REFERENCES tenants,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE onboarding_drafts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE onboarding_drafts FORCE ROW LEVEL SECURITY;
+CREATE POLICY platform_only ON onboarding_drafts USING (current_setting('app.platform',true)='on');
+REVOKE ALL ON onboarding_drafts FROM PUBLIC,dinehub_app;
+GRANT SELECT,INSERT,UPDATE ON onboarding_drafts TO dinehub_app;
+ALTER TABLE branches ADD COLUMN booking_minutes smallint CHECK(booking_minutes BETWEEN 15 AND 480),
+    ADD COLUMN booking_capacity integer CHECK(booking_capacity>0),
+    ADD COLUMN closures jsonb NOT NULL DEFAULT '[]',
+    ADD COLUMN cancellation_notice_minutes integer NOT NULL DEFAULT 0 CHECK(cancellation_notice_minutes>=0);
+ALTER TABLE staff ADD COLUMN activation_digest bytea,
+    ADD COLUMN activation_expires timestamptz;
+CREATE UNIQUE INDEX activation_once ON staff(activation_digest) WHERE activation_digest IS NOT NULL;
+
+-- The caller has no direct tenant DML. Only provision a locked approved draft.
+CREATE FUNCTION onboard_transition(draft uuid, operator_id uuid, target text) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE d onboarding_drafts; venue_id uuid; restaurant uuid; branch uuid;
+BEGIN
+    IF current_setting('app.platform',true) IS DISTINCT FROM 'on'
+       OR NOT EXISTS(SELECT FROM platform_admins WHERE id=operator_id AND enabled) THEN
+        RAISE insufficient_privilege;
+    END IF;
+    SELECT * INTO STRICT d FROM onboarding_drafts WHERE id=draft FOR UPDATE;
+    IF d.state='approved' AND target='active' AND d.destination_approved THEN
+        INSERT INTO tenants(slug,name) VALUES(d.slug,d.payload#>>'{profile,name,ar}') RETURNING id INTO venue_id;
+        PERFORM set_config('app.tenant_id',venue_id::text,true);
+        INSERT INTO restaurants(name) VALUES(d.payload#>>'{profile,name,ar}') RETURNING id INTO restaurant;
+        INSERT INTO branches(restaurant_id,name,address,time_zone,service_hours,deposit_piastres,
+                             booking_minutes,booking_capacity,closures,cancellation_notice_minutes)
+        VALUES(restaurant,d.payload->>'branchName',d.payload->>'branchAddress',d.payload->>'timeZone',
+               d.payload#>'{serviceHours,days}',(d.payload->>'depositPiastres')::bigint,
+               (d.payload->>'durationMinutes')::int,(d.payload->>'capacity')::int,d.payload->'closures',
+               (d.payload->>'cancellationNoticeMinutes')::int) RETURNING id INTO branch;
+        INSERT INTO directory_profiles(tenant_id,branch_id,profile,published,accepting_reservations)
+        VALUES(venue_id,branch,d.payload->'profile',true,true);
+    ELSIF (d.state='active' AND target='suspended') OR (d.state='suspended' AND target='active') THEN
+        venue_id := d.venue;
+        UPDATE tenants SET status=target::tenant_status WHERE id=venue_id;
+        PERFORM set_config('app.tenant_id',venue_id::text,true);
+    ELSE
+        RAISE invalid_parameter_value;
+    END IF;
+    RETURN venue_id;
+END $$;
+REVOKE ALL ON FUNCTION onboard_transition(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION onboard_transition(uuid,uuid,text) TO dinehub_app;
 COMMIT;

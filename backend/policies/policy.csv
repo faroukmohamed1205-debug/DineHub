@@ -22,13 +22,20 @@
 # start from tenant equality like every other row here.
 
 # --- anonymous: the signup-free guest surface ------------------------------
+p, anonymous, /v1/directory/restaurants, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/directory/restaurants/:slug, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/directory/areas, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/directory/cuisines, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/restaurants, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/restaurants/:id/branches, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/branches/:id, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/branches/:id/menu, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/branches/:id/categories, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/branches/:id/categories, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/branches/:id/availability, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/activation, create, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/sessions, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/auth/login, login, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/auth/refresh, login, r.obj.tenantId == r.sub.tenantId
@@ -54,6 +61,12 @@ p, owner, /v1/tables/*, *, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/branches/*, *, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/payments/*, *, r.obj.tenantId == r.sub.tenantId && r.obj.discountPiastres <= r.sub.discountCeilingPiastres && (r.act != "refund" || r.sub.shiftOpen)
 p, owner, /v1/payments/*/refund, refund, r.obj.tenantId == r.sub.tenantId && r.sub.shiftOpen && r.obj.discountPiastres <= r.sub.discountCeilingPiastres
+p, owner, /v1/management/*, *, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/management/branches, read, r.obj.tenantId == r.sub.tenantId
+p, manager, /v1/management/branches/*, *, r.obj.tenantId == r.sub.tenantId
+p, platform_admin, /v1/management/branches, read, r.sub.platform
+p, platform_admin, /v1/management/branches/*, *, r.sub.platform
+p, anonymous, /v1/staff/accept, create, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/menu/*, *, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/shifts/*, *, r.obj.tenantId == r.sub.tenantId
 p, owner, /v1/deposit-methods, read, r.obj.tenantId == r.sub.tenantId
@@ -145,3 +158,13 @@ p, customer, /v1/theme, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/auth/me, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/auth/logout, login, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/sessions/current, delete, r.obj.tenantId == r.sub.tenantId
+
+# Verified guest session, account ownership rechecked in transaction.
+p, customer, /v1/me, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me, update, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/bookings, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/orders, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/favorites, read, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/favorites, create, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/favorites/:id, delete, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/me/account, delete, r.obj.tenantId == r.sub.tenantId

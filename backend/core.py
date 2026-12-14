@@ -94,16 +94,26 @@ class ContractRoute(APIRoute):
                     invalid("Query parameters must occur at most once.")
                 seen.add(key)
             allowed_query = {
+                "onboarding_list": {"after"},
                 "restaurants": {"limit", "cursor"},
                 "branches": {"limit", "cursor"},
                 "branch_tables": {"limit", "cursor"},
+                "directory_restaurants": {"page", "pageSize", "area", "cuisine", "priceRange",
+                                          "q", "available", "openNow", "sort"},
+                "directory_areas": {"page", "pageSize"},
+                "directory_cuisines": {"page", "pageSize"},
                 "menu": {"limit", "cursor"},
                 "availability": {"limit", "cursor", "startAt", "endAt", "partySize", "mood", "nowOnly"},
                 "reservations": {"limit", "cursor", "status"},
                 "reservation_orders": {"limit", "cursor"},
+                "management_list": {"limit", "cursor"},
+                "resources": {"limit", "cursor"},
                 "kitchen": {"limit", "cursor"},
                 "reservation_payments": {"limit", "cursor"},
                 "transfers": {"limit", "cursor", "status"},
+                "my_bookings": {"page", "pageSize"},
+                "my_orders": {"page", "pageSize"},
+                "my_favorites": {"page", "pageSize"},
             }.get(self.endpoint.__name__, set())
             if seen - allowed_query:
                 invalid("Unexpected query parameter.")
@@ -189,7 +199,14 @@ async def authenticate(db, token):
             unauthorized()
         if claims.get("typ") != "access":
             unauthorized()
-        return principal_from_claims(claims)
+        principal = principal_from_claims(claims)
+        if principal["staff_id"] and not await db.fetchval(
+            """SELECT enabled FROM staff WHERE id=$1 AND role=$2
+               AND branch_id IS NOT DISTINCT FROM $3::uuid AND auth_version=$4""",
+            principal["staff_id"], principal["role"], principal["branch_id"], claims.get("ver", 0),
+        ):
+            unauthorized()
+        return principal
     principal = await db.fetchrow(SESSION_SQL, token_hash(token))
     if principal is None:
         unauthorized()
@@ -262,7 +279,7 @@ async def keyed(db, request, principal, resource, body):
 # The list is explicit rather than a pool-wide jsonb type codec because
 # branches.service_hours is jsonb too and is written with json.dumps; a codec would
 # encode it twice on write and change what service_hours.py receives on read.
-JSON_COLUMNS = {"choice_groups"}
+JSON_COLUMNS = {"choice_groups", "selected_options"}
 
 
 def representation(row, *omit):

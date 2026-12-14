@@ -16,7 +16,7 @@ from .core import (
 )
 from .models import (
     DEFAULT_SITTING_MINUTES, PHONE, Booking, ExtendSitting, Mood, ReservationStatus, ReservationUpdate, ServiceHours, SessionProof, TableMove,
-    Timestamp, WalkIn,
+    Timestamp, WalkIn, timestamp,
 )
 from .service_hours import check_service_hours, schedule
 
@@ -190,10 +190,10 @@ async def changed_reservations(redis, rows):
 @router.post("/sessions", status_code=201)
 async def create_session(body: SessionProof, request: Request):
     claims = await verify_identity(request.app, body.identityToken)
-    return await issue_session(request, claims, body.branchId)
+    return await issue_session(request, claims, body.branchId, identity_verified=True)
 
 
-async def issue_session(request, claims, branch_id):
+async def issue_session(request, claims, branch_id, *, identity_verified=False):
     customer_id = staff_id = None
     repo = request.state.repo
     async with repo.scoped() as db:
@@ -203,7 +203,10 @@ async def issue_session(request, claims, branch_id):
                 unauthorized()
             if not isinstance(phone, str) or not PHONE.fullmatch(phone):
                 unauthorized()
+            from .accounts import enabled, link_verified
             customer_id = await customers.ensure(db, phone)
+            if identity_verified and enabled():
+                await link_verified(db, customer_id, phone)
             principal = {"type": "customer", "phone": phone}
         else:
             if claims.get("kind") != "staff":
@@ -223,6 +226,8 @@ async def issue_session(request, claims, branch_id):
             VALUES($1,$2,$3,clock_timestamp()+interval '8 hours') RETURNING expires_at
             """, token_hash(token), customer_id, staff_id,
         )
+        if customer_id and identity_verified and enabled():
+            await db.execute("UPDATE sessions SET phone_verified_at=now() WHERE token_hash=$1", token_hash(token))
     return {"sessionToken": token, "expiresAt": expires, "principal": principal}
 
 
@@ -244,15 +249,15 @@ async def restaurants(request: Request):
 async def branches(restaurantId: UUID, request: Request):
     async with request.state.repo.scoped() as db:
         await exists(db, "restaurants", restaurantId)
-        return await page(db, request, "SELECT b.*, $2::int AS sitting_minutes FROM branches b WHERE restaurant_id=$1",
-                          (restaurantId, sitting_minutes()), render=lambda row: representation(row, "service_hours"))
+        return await page(db, request, "SELECT b.*, coalesce(b.booking_minutes,$2::int) AS sitting_minutes FROM branches b WHERE restaurant_id=$1",
+                          (restaurantId, sitting_minutes()), render=lambda row: representation(row, "service_hours", "closures"))
 
 
 @router.get("/branches/{branchId}/menu")
 async def menu(branchId: UUID, request: Request):
     async with request.state.repo.scoped() as db:
         await exists(db, "branches", branchId)
-        return await page(db, request, "SELECT * FROM menu_items WHERE branch_id=$1 AND available", (branchId,))
+        return await page(db, request, "SELECT * FROM menu_items WHERE branch_id=$1 AND available AND (sold_out_until IS NULL OR sold_out_until<=now())", (branchId,))
 
 
 @router.get("/branches/{branchId}/availability")
@@ -272,8 +277,10 @@ async def availability(branchId: UUID, request: Request, startAt: Timestamp, end
     if not 1 <= partySize <= 32767:
         invalid("Party size must be from 1 to 32767.")
     async with request.state.repo.scoped() as db:
+        await require_open(db,branchId,startAt)
         branch = await service_branch(db, branchId)
         check_service_hours(branch, startAt, endAt)
+        await check_admission(db, branchId, startAt, endAt, partySize)
         return await page(
             db, request,
             f"""
@@ -307,25 +314,30 @@ async def book(body: Booking, request: Request, response: Response):
                     return reservation_json(await reservation(db, existing))
                 # The sitting duration is a house default, not a customer choice.
                 start = body.slot.startAt
-                end = start + timedelta(minutes=sitting_minutes())
-                check_interval(start, end)
-                slot = asyncpg.Range(start, end)
                 await acquire_table_lock(redis, gate, owner)
                 gated = True
                 table = await db.fetchrow(
-                    """SELECT t.capacity, t.mood, b.deposit_piastres, b.time_zone, b.service_hours FROM tables t
+                    """SELECT t.capacity, t.mood, t.branch_id, b.booking_minutes, b.deposit_piastres, b.time_zone, b.service_hours FROM tables t
                        JOIN branches b ON b.tenant_id=t.tenant_id AND b.id=t.branch_id
-                       WHERE t.id=$1 FOR UPDATE OF t FOR SHARE OF b""",
+                       WHERE t.id=$1 FOR UPDATE OF t,b""",
                     body.tableId,
                 )
                 if table is None:
                     missing()
+                end = start + timedelta(minutes=table["booking_minutes"] or sitting_minutes())
+                check_interval(start, end)
+                slot = asyncpg.Range(start, end)
                 check_service_hours(table, start, end)
+                await check_admission(db,table["branch_id"],start,end,body.partySize)
                 if body.partySize > table["capacity"]:
                     invalid("Party size exceeds the table capacity.")
                 if body.mood is not None and table["mood"] != body.mood:
                     invalid("The table does not suit the chosen mood.")
+                await require_open(db, await db.fetchval("SELECT branch_id FROM tables WHERE id=$1",body.tableId),start)
                 customer_id = await customers.ensure(db, principal["phone"])
+                if principal.get("customer_id") and customer_id != principal["customer_id"]:
+                    # Erasure may have committed after middleware authentication.
+                    unauthorized()
                 await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", str(customer_id))
                 expired = await expire(db, customer=customer_id, table=body.tableId, slot=slot)
                 reservation_id = uuid4()
@@ -390,9 +402,25 @@ async def get_reservation(reservationId: UUID, request: Request):
         return reservation_json(row)
 
 
+async def cancel_booking(db, reservationId):
+    from .payments import cancel_payments
+
+    if await db.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM orders WHERE reservation_id=$1 AND status IN ('preparing','ready','served'))",
+        reservationId,
+    ):
+        raise Problem("INVALID_STATE", "An order has already progressed to the kitchen.")
+    await db.execute("UPDATE orders SET status='cancelled' WHERE reservation_id=$1 AND status='placed'", reservationId)
+    await db.execute(
+        "UPDATE deposit_transfers SET status='expired', receipt_closed_at=clock_timestamp() WHERE reservation_id=$1 AND status='awaiting_review'",
+        reservationId,
+    )
+    await cancel_payments(db, reservationId)
+
+
 @router.patch("/reservations/{reservationId}")
 async def update_reservation(reservationId: UUID, body: ReservationUpdate, request: Request):
-    from .payments import cancel_payments, refund_credit, settlement
+    from .payments import refund_credit, settlement
 
     unsettled = False
     async with request.state.repo.scoped() as db:
@@ -415,17 +443,11 @@ async def update_reservation(reservationId: UUID, body: ReservationUpdate, reque
             if row["status"] not in allowed[target]:
                 raise Problem("INVALID_STATE", "The reservation cannot transition to that status.")
             if target == "cancelled":
-                if await db.fetchval(
-                    "SELECT EXISTS(SELECT 1 FROM orders WHERE reservation_id=$1 AND status IN ('preparing','ready','served'))",
-                    reservationId,
-                ):
-                    raise Problem("INVALID_STATE", "An order has already progressed to the kitchen.")
-                await db.execute("UPDATE orders SET status='cancelled' WHERE reservation_id=$1 AND status='placed'", reservationId)
-                await db.execute(
-                    "UPDATE deposit_transfers SET status='expired', receipt_closed_at=clock_timestamp() WHERE reservation_id=$1 AND status='awaiting_review'",
-                    reservationId,
-                )
-                await cancel_payments(db, reservationId)
+                if principal["phone"]:
+                    notice = await db.fetchval("SELECT cancellation_notice_minutes FROM branches WHERE id=$1",row["branch_id"])
+                    if notice and row["start_at"] < now()+timedelta(minutes=notice):
+                        raise Problem("INVALID_STATE","Cancellation window closed.")
+                await cancel_booking(db, reservationId)
             if target == "completed":
                 outstanding, credit = await settlement(db, reservationId)
                 if outstanding:
@@ -497,7 +519,9 @@ async def walk_in(body: WalkIn, request: Request, response: Response):
                 end = start + timedelta(minutes=body.durationMinutes)
                 branch = await service_branch(db, principal["branch_id"], lock=True)
                 check_service_hours(branch, start, end)
+                await check_admission(db,principal["branch_id"],start,end,body.partySize)
                 slot = asyncpg.Range(start, end)
+                await require_open(db,principal["branch_id"],start)
                 expired = await require_seating_slot(db, body.tableId, body.partySize, capacities[body.tableId], slot)
                 reservation_id = await db.fetchval(
                     """INSERT INTO reservations(table_id,party_size,slot,status,idempotency_key,request_hash,deposit_piastres)
@@ -577,6 +601,18 @@ async def move_party(tableId: UUID, body: TableMove, request: Request):
     await changed_reservations(redis, [*expired, row])
     await publish(redis, [kitchen_topic(row)])
     return reservation_json(row)
+
+
+async def require_open(db, branch_id, start):
+    row = await db.fetchrow("""
+        SELECT b.paused_until, d.accepting_reservations, d.published, t.status
+        FROM branches b JOIN tenants t ON t.id=b.tenant_id
+        LEFT JOIN directory_profiles d ON d.branch_id=b.id WHERE b.id=$1 FOR SHARE OF b
+    """,branch_id)
+    if not row or row["status"] != "active":
+        missing()
+    if (row["paused_until"] and start < row["paused_until"]) or row["accepting_reservations"] is False or row["published"] is False:
+        raise Problem("OUTSIDE_SERVICE_HOURS", "This restaurant is closed to new reservations.")
 
 
 async def service_branch(db, branch_id, *, lock=False):
@@ -677,3 +713,29 @@ async def extend_sitting(reservationId: UUID, body: ExtendSitting, request: Requ
 @router.post("/reservations/{reservationId}/release")
 async def release_sitting(reservationId: UUID, request: Request):
     return await change_sitting(request, reservationId)
+
+
+async def check_admission(db, branch_id, start, end, party):
+    """Serialize covers and suspension checks even when different tables are booked."""
+    from .directory import PUBLIC, project
+    branch = await db.fetchrow("""
+        SELECT b.booking_capacity,b.closures,t.status,b.booking_minutes
+        FROM branches b JOIN tenants t ON t.id=b.tenant_id
+        WHERE b.id=$1 FOR UPDATE OF b
+    """,branch_id)
+    if not branch or branch["status"] != "active":
+        missing()
+    if branch["booking_minutes"] is not None:
+        listing = await db.fetchrow(PUBLIC)
+        if not listing or not listing["accepting_reservations"] or not project(listing,now()):
+            missing()
+    for window in json.loads(branch["closures"]):
+        if start < timestamp(window["endAt"]) and end > timestamp(window["startAt"]):
+            raise Problem("OUTSIDE_SERVICE_HOURS","The branch is temporarily closed.")
+    if branch["booking_capacity"]:
+        occupied = await db.fetchval(f"""
+            SELECT coalesce(sum(r.party_size),0) FROM reservations r JOIN tables t ON t.id=r.table_id
+            WHERE t.branch_id=$1 AND {ACTIVE} AND {LIVE} AND r.service_slot && tstzrange($2,$3,'[)')
+        """,branch_id,start,end)
+        if occupied+party > branch["booking_capacity"]:
+            raise Problem("SLOT_UNAVAILABLE","Booking capacity reached.")
