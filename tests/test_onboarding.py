@@ -73,7 +73,10 @@ async def test_clean_onboarding(monkeypatch):
 
 
 async def lifecycle(client, monkeypatch):
-    base = "/r/nile-table/v1"
+    base = "/r/admin/v1"
+    assert await app.state.db.fetchval("SELECT count(*) FROM active_tenant_directory") == 0
+    assert await app.state.db.fetchval("SELECT count(*) FROM restaurants") == 0
+    assert (await client.get(base + "/restaurants")).status_code == 404
     url = base + "/platform/onboarding"
     secret = secrets.token_urlsafe(24)
     email = "admin@example.org"
@@ -128,6 +131,20 @@ async def lifecycle(client, monkeypatch):
         assert (
             await client.get(venue + "/platform/onboarding", headers=auth(signed.json()["accessToken"]))
         ).status_code == 403
+        # Publication uses a fresh platform login in the venue context.
+        scoped = await client.post(venue + "/auth/login", json=dict(email=email, password=secret, scope="platform"))
+        operator = auth(scoped.json()["accessToken"])
+        branches = venue + "/management/branches"
+        assert (await client.get(branches, headers=headers)).status_code == 403
+        branch = (await client.get(branches, headers=operator)).json()["items"][0]
+        resource = branches + "/" + branch["id"]
+        for published in (False, True):
+            current = (await client.get(resource, headers=operator)).json()
+            assert current["published"] is not published
+            change_visibility = dict(revision=current["revision"], published=published)
+            saved = await client.patch(resource, headers=operator, json=change_visibility)
+            assert saved.status_code == 200, saved.text
+            assert (await client.patch(resource, headers=operator, json=change_visibility)).status_code == 409
         listing = await client.get(base + "/directory/restaurants/" + slug)
         assert listing.status_code == 200, listing.text
         assert "fixture@example.org" in (await client.get(venue + "/deposit-methods")).text
