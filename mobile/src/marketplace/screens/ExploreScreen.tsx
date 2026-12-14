@@ -42,7 +42,6 @@ import { useMarketplace } from '../provider';
 import { RestaurantCard } from '../RestaurantCard';
 import { VirtualList } from '../VirtualList';
 
-const NO_LISTINGS: DirectoryRestaurant[] = [];
 const NO_ENTRIES: CatalogEntry[] = [];
 const NO_TAGS: DirectoryTag[] = [];
 const EMPTY_PAGE: Page<DirectoryRestaurant> = { items: [], page: 1, pageSize: DIRECTORY_PAGE_SIZE, total: 0 };
