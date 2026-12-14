@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, describe, type Session } from "./api";
+import { useLabels } from "../lib/labels";
 
 export function useLive<T>(
   session: Session,
@@ -39,6 +40,7 @@ export function useLive<T>(
           try {
             const data = await load(current.signal);
             if (!stopped && !current.signal.aborted) {
+              setConnection("online");
               setSnapshot(data);
               setError("");
             }
@@ -48,6 +50,7 @@ export function useLive<T>(
               onExpired();
               return;
             }
+            if (session.refreshToken) setConnection("offline");
             setError(describe(error));
           }
         }
@@ -117,8 +120,15 @@ export function useLive<T>(
     }
 
     refreshRef.current = () => void invalidate();
-    connect();
+    // The Next websocket rewrite has no /r/{slug} routing context.
+    const polling = !!session.refreshToken || location.pathname.startsWith("/r/");
+    if (polling) {
+      subscribed = true;
+      void invalidate();
+    } else connect();
+    const poll = polling ? setInterval(invalidate, 8000) : undefined;
     return () => {
+      clearInterval(poll);
       stopped = true;
       clearTimeout(reconnect);
       clearTimeout(handshake);
@@ -131,10 +141,11 @@ export function useLive<T>(
 }
 
 export function Connection({ state }: { state: "connecting" | "online" | "offline" }) {
+  const {tr,locale,language}=useLabels();
   return (
     <span role="status" className="inline-flex items-center gap-2 text-sm font-medium text-muted">
       <span aria-hidden="true" className={`size-2 rounded-full ${state === "online" ? "bg-emerald-500" : "bg-amber-500"}`} />
-      {{ connecting: "جارٍ الاتصال", online: "تحديث مباشر", offline: "انقطع الاتصال · جارٍ إعادة المحاولة" }[state]}
+      {{ connecting: tr("جارٍ الاتصال"), online: tr("تحديث مباشر"), offline: tr("انقطع الاتصال · جارٍ إعادة المحاولة") }[state]}
     </span>
   );
 }

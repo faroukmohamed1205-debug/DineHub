@@ -5,6 +5,8 @@ const uuid = "[0-9a-fA-F-]{36}";
 const platformLabels = new Set(["www", "app", "api", "admin", "static", "cdn", "localhost", "test", "127", "0"]);
 const routes: Record<string, RegExp[]> = {
   GET: [
+    /^auth\/me$/,
+    /^management\/branches$/,
     /^theme$/,
     /^restaurants$/,
     new RegExp(`^restaurants/${uuid}/branches$`),
@@ -13,18 +15,28 @@ const routes: Record<string, RegExp[]> = {
     /^transfers$/,
     new RegExp(`^reservations/${uuid}/orders$`),
     new RegExp(`^orders/${uuid}$`),
+    new RegExp(`^management/branches(?:/${uuid}(?:/(staff|menu|tables))?)?$`),
+    new RegExp(`^branches/${uuid}/categories$`),
+    new RegExp(`^menu/${uuid}/items/${uuid}$`),
     /^dashboard$/,
     /^dashboard\/\d{4}-\d{2}-\d{2}$/,
     new RegExp(`^transfers/${uuid}/receipt$`),
   ],
   POST: [
+    /^auth\/(login|refresh|logout)$/,
+    /^(activation|staff\/accept)$/,
     /^sessions$/,
     /^reservations\/walk-in$/,
     new RegExp(`^transfers/${uuid}/(confirm|reject)$`),
     new RegExp(`^reservations/${uuid}/(payments|no-show|extend|release)$`),
+    /^management\/branches$/,
     new RegExp(`^tables/${uuid}/move$`),
   ],
+  PUT: [
+    new RegExp(`^menu/${uuid}/(items/${uuid}|categories/[a-z][a-z0-9-]{0,63})$`),
+  ],
   PATCH: [
+    new RegExp(`^management/branches/${uuid}$`),
     new RegExp(`^branches/${uuid}/service-hours$`),
     new RegExp(`^(reservations|orders)/${uuid}$`),
     new RegExp(`^orders/${uuid}/items/${uuid}$`),
@@ -39,12 +51,15 @@ function projectOrder(order: Order): Order {
     status: order.status,
     releaseAt: order.releaseAt,
     preparationEtaAt: order.preparationEtaAt,
-    items: order.items.map(({ menuItemId, name, quantity, status }) => ({ menuItemId, name, quantity, status })),
+    items: order.items.map(({ lineId, menuItemId, name, nameAr, quantity, status, notes, lineTotalPiastres, selectedOptions }) => ({ lineId, menuItemId, name, nameAr, quantity, status, notes, lineTotalPiastres, selectedOptions })),
   };
 }
 
 async function forward(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
-  const path = (await params).path.join("/");
+  const segments = (await params).path;
+  const tenant = segments[0] === "r" ? segments[1] : undefined;
+  if (tenant && !/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(tenant)) return new Response(null,{status:404});
+  const path = segments.slice(tenant ? 2 : 0).join("/");
   const demoLogin = process.env.DEV_AUTH === "1" && request.method === "POST" && path === "dev/sessions";
   if (!demoLogin && !routes[request.method]?.some(route => route.test(path))) {
     return Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
@@ -60,7 +75,8 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
   const host = request.headers.get("host") ?? request.nextUrl.host;
   const hostname = host.split(":")[0].toLowerCase().replace(/\.$/, "");
   const slug = hostname.split(".")[0];
-  if (/^[a-z0-9.-]+\.[a-z0-9-]+$/.test(hostname) && /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(slug) && !platformLabels.has(slug)) {
+  if (tenant) upstream.pathname = `/r/${tenant}${upstream.pathname}`;
+  else if (/^[a-z0-9.-]+\.[a-z0-9-]+$/.test(hostname) && /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(slug) && !platformLabels.has(slug)) {
     upstream.pathname = `/r/${slug}${upstream.pathname}`;
   }
   upstream.search = request.nextUrl.search;
@@ -97,4 +113,4 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
   }
 }
 
-export { forward as GET, forward as POST, forward as PATCH, forward as DELETE };
+export { forward as GET, forward as PUT, forward as POST, forward as PATCH, forward as DELETE };

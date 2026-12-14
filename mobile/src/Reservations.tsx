@@ -1,7 +1,8 @@
+import { receiptPayload } from './receipt';
 import { useGuestCopy } from './guestCopy';
 import { randomUUID } from 'expo-crypto';
 import { useCallback, useRef, useState } from 'react';
-import { Image, Linking } from 'react-native';
+import { Image, Linking, Platform } from 'react-native';
 import {
   apiOrigin, deadline, demo, DepositAttempt, DepositMethod, DepositMethodType, list, menuCopy, MenuItem, message,
   Order, Payment, request, Reservation,
@@ -120,6 +121,28 @@ export function Booking({ initial, token, now, menu, track, releaseError }: {
       }
     });
   }
+  function chooseReceipt() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/jpeg,image/webp';
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      setReceipt('');
+      const reject = () => setFormError(en ? 'Choose a PNG, JPEG or WebP up to 32 KB.' : 'اختار صورة PNG أو JPEG أو WebP حتى ٣٢ كيلوبايت.');
+      if (file.size > 32768) return reject();
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => {
+        const value = String(reader.result);
+        if (!receiptPayload(value)?.receiptImage) return reject();
+        setFormError(undefined);
+        setReceipt(value);
+      };
+      reader.readAsDataURL(file);
+    };
+    input.click();
+  }
   function submitTransfer() {
     if (!deposit || !method) return;
     const transferReference = reference.trim();
@@ -128,7 +151,8 @@ export function Booking({ initial, token, now, menu, track, releaseError }: {
       setFormError('اكتب رقم العملية أو المرجع من البنك (٤ حروف على الأقل).');
       return;
     }
-    if (!/^(https?:\/\/|\/)/i.test(receiptImageUrl)) {
+    const image = receiptPayload(receiptImageUrl);
+    if (!image) {
       setFormError('حط لينك صورة الإيصال (https://…).');
       return;
     }
@@ -136,7 +160,7 @@ export function Booking({ initial, token, now, menu, track, releaseError }: {
     void claim.run(async () => {
       await request(path + '/transfer', {
         method: 'POST', token,
-        body: { paymentId: deposit.id, depositMethod: method, transferReference, receiptImageUrl },
+        body: { paymentId: deposit.id, depositMethod: method, transferReference, ...image },
       });
       setReference('');
       setReceipt('');
@@ -174,16 +198,17 @@ export function Booking({ initial, token, now, menu, track, releaseError }: {
       <Copy tone="heading">{seconds ? t('الوقت الباقي لتأكيد الحجز') : t('مهلة الحجز خلصت')}</Copy>
       {seconds > 0 ? <>
         <Copy tone="title">{clock(seconds)}</Copy>
-        {demo ? <Copy>{t('ادفع المقدّم نقدًا عند الاستقبال، وبعد تأكيده تقدر تطلب من المنيو.')}</Copy> : <>
-          <Copy tone="muted">{t('اختار طريقة دفع المقدّم: المحفظة أو تحويل على حساب المطعم.')}</Copy>
+        {demo ? <Copy>{t('ادفع المقدّم نقدًا عند الاستقبال، وبعد تأكيده تقدر تطلب من المنيو.')}</Copy> : null}
+          <>
+          {!demo && <Copy tone="muted">{t('اختار طريقة دفع المقدّم: المحفظة أو تحويل على حساب المطعم.')}</Copy>}
           {deposit?.status === 'pending' && deposit.checkoutUrl ?
             <Button label={t('افتح صفحة الدفع')} onPress={checkout} disabled={action.busy} /> :
             deposit?.status === 'pending' && attempt?.method === 'transfer' ? <Copy>{t('جاري تجهيز التحويل…')}</Copy> :
             deposit?.status === 'paid' ? <Copy>{t('تم الدفع. جاري تحديث الحجز…')}</Copy> : <>
-              <Button label={t('ادفع المقدّم بالمحفظة')} onPress={() => createPayment('wallet')} disabled={action.busy || !payments.data} />
+              {!demo && <Button label={t('ادفع المقدّم بالمحفظة')} onPress={() => createPayment('wallet')} disabled={action.busy || !payments.data} />}
               <Button label={t('حوّل المقدّم على حساب المطعم')} onPress={() => createPayment('transfer')} disabled={action.busy || !payments.data} secondary />
             </>}
-        </>}
+        </>
         {payments.error && <LoadState error={payments.error} refresh={payments.refresh} />}
       </> : <Copy tone="muted">{t('جاري تحديث الحجز وإتاحة الترابيزة.')}</Copy>}
       {releaseError && seconds === 0 && <Copy tone="error">{t(releaseError)}</Copy>}
@@ -208,8 +233,9 @@ export function Booking({ initial, token, now, menu, track, releaseError }: {
               selected={method === item.method} onPress={() => setMethod(item.method)} secondary />
           </Card>)}
         <Input label={t('رقم العملية أو المرجع من البنك')} value={reference} onChangeText={setReference} />
-        <Input label={t('لينك صورة الإيصال (https://…)')} value={receipt} onChangeText={setReceipt} />
-        <Copy tone="muted">{t('التطبيق بيبعت لينك الصورة. لو الإيصال على تليفونك ارفعه على أي مساحة صور وانسخ اللينك.')}</Copy>
+        {Platform.OS === 'web' && <Button secondary label={en ? 'Choose receipt image (32 KB)' : 'اختار صورة الإيصال (٣٢ كيلوبايت)'} onPress={chooseReceipt} disabled={claim.busy}/>}
+        {receipt.startsWith('data:') ? <Button secondary label={en ? 'Remove attached receipt' : 'حذف الإيصال المرفق'} onPress={() => setReceipt('')} /> :
+          <Input label={t('لينك صورة الإيصال (https://…)')} value={receipt} onChangeText={setReceipt} />}
         {(formError || claim.error) && <Copy tone="error">{t(formError ?? claim.error)}</Copy>}
         <Button label={claim.busy ? t('جاري التسجيل…') : t('سجّل التحويل')}
           disabled={claim.busy || !method || !deposit} onPress={submitTransfer} />
