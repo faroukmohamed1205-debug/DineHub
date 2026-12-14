@@ -8,6 +8,7 @@ import {
   api, ApiError, describe, money,
   type Branch, type Order, type OrderStatus, type ReservationStatus, type Session,
 } from "../lib/api";
+import { useLabels } from "../lib/labels";
 
 // The aggregate endpoint returns the whole record, not the narrow projection the
 // staff order screen uses, so the fields this screen reads are named here.
@@ -120,7 +121,7 @@ const depositLabels: Record<DashboardDeposit["status"], string> = {
   expired: "انتهت المهلة",
 };
 
-const orderLabels: Record<OrderStatus, string> = {
+const orderText: Record<OrderStatus, string> = {
   placed: "تم الطلب",
   preparing: "قيد التحضير",
   ready: "جاهز",
@@ -162,6 +163,7 @@ const methodLabels: Record<string, string> = {
 // The receipt needs the staff token, which an <img> tag cannot send, so the image
 // is fetched with the session and shown from a blob URL.
 function Receipt({ url, token }: { url: string | null; token: string }) {
+  const {tr,locale,language}=useLabels();
   const [source, setSource] = useState("");
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -184,10 +186,10 @@ function Receipt({ url, token }: { url: string | null; token: string }) {
   }, [url, token]);
   if (!url) return null;
   if (!url.startsWith("/")) {
-    return <a className="text-sm underline" href={url} target="_blank" rel="noreferrer">صورة الإيصال</a>;
+    return <a className="text-sm underline" href={url} target="_blank" rel="noreferrer">{tr("صورة الإيصال")}</a>;
   }
-  if (source) return <img src={source} alt="إيصال التحويل" className="h-28 w-28 rounded-lg border border-line object-cover" />;
-  return <span className="text-sm text-muted">{failed ? "تعذّر تحميل الإيصال." : "جارٍ تحميل الإيصال…"}</span>;
+  if (source) return <img src={source} alt={tr("إيصال التحويل")} className="h-28 w-28 rounded-lg border border-line object-cover" />;
+  return <span className="text-sm text-muted">{failed ? tr("تعذّر تحميل الإيصال.") : tr("جارٍ تحميل الإيصال…")}</span>;
 }
 
 function Chip({ colors, children }: { colors: string; children: ReactNode }) {
@@ -195,15 +197,18 @@ function Chip({ colors, children }: { colors: string; children: ReactNode }) {
 }
 
 function Tile({ label, value }: { label: string; value: number }) {
+  const {tr,locale,language}=useLabels();
   return (
     <div className="rounded-xl border border-line bg-panel p-4">
       <p className="text-sm text-muted">{label}</p>
-      <p className="mt-1 text-2xl font-bold brand">{value.toLocaleString("ar-EG")}</p>
+      <p className="mt-1 text-2xl font-bold brand">{value.toLocaleString(locale)}</p>
     </div>
   );
 }
 
 export function Dashboard({ session, branch, onExpired }: { session: Session; branch: Branch; onExpired: () => void }) {
+  const {tr,locale,language}=useLabels();
+  const orderLabels = Object.fromEntries(Object.entries(orderText).map(([k,v])=>[k,tr(v)]));
   const token = session.sessionToken;
   // An empty choice means "today in the branch's own time zone", which the API
   // answers itself; picking a day turns the view into that fixed day.
@@ -241,9 +246,9 @@ export function Dashboard({ session, branch, onExpired }: { session: Session; br
   }, [path, tick, token, onExpired]);
 
   const timeZone = snapshot?.branch.timeZone ?? branch.timeZone;
-  const time = new Intl.DateTimeFormat("ar-EG", { timeZone, hour: "numeric", minute: "2-digit" });
+  const time = new Intl.DateTimeFormat(locale, { timeZone, hour: "numeric", minute: "2-digit" });
   const dayLabel = snapshot
-    ? new Intl.DateTimeFormat("ar-EG", { timeZone, dateStyle: "full" }).format(new Date(`${snapshot.date}T12:00:00Z`))
+    ? new Intl.DateTimeFormat(locale, { timeZone, dateStyle: "full" }).format(new Date(`${snapshot.date}T12:00:00Z`))
     : "";
 
   const reservations = snapshot?.reservations ?? [];
@@ -263,107 +268,108 @@ export function Dashboard({ session, branch, onExpired }: { session: Session; br
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-bold sm:text-4xl">لوحة المدير</h1>
+          <h1 className="text-3xl font-bold sm:text-4xl">{tr("لوحة المدير")}</h1>
           <p className="mt-2 text-muted">
-            {snapshot ? <><bdi>{snapshot.branch.name}</bdi> · {dayLabel}</> : "جارٍ تحميل الصورة الشاملة…"}
+            {snapshot ? <><bdi>{snapshot.branch.name}</bdi> · {dayLabel}</> : tr("جارٍ تحميل الصورة الشاملة…")}
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
-          <label className="grid gap-1 text-sm">اليوم
+          <label className="grid gap-1 text-sm">{tr("اليوم")}
             <input
               type="date" className="field w-auto"
               value={chosen || snapshot?.date || ""}
-              onChange={event => setChosen(event.target.value)}
+              onChange={event => { setSnapshot(undefined); setChosen(event.target.value); }}
             />
           </label>
-          {chosen && <button className="secondary" onClick={() => setChosen("")}>اليوم الحالي</button>}
-          <button className="secondary" onClick={() => setTick(value => value + 1)}>تحديث</button>
+          {chosen && <button className="secondary" onClick={() => { setSnapshot(undefined); setChosen(""); }}>{tr("اليوم الحالي")}</button>}
+          <button className="secondary" onClick={() => setTick(value => value + 1)}>{tr("تحديث")}</button>
         </div>
       </div>
 
-      {error && <p className="notice" role="alert">{error} <button className="underline" onClick={() => setTick(value => value + 1)}>إعادة المحاولة</button></p>}
+      {error && <p className="notice" role="alert">{error} <button className="underline" onClick={() => setTick(value => value + 1)}>{tr("إعادة المحاولة")}</button></p>}
 
+      {snapshot && <>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-        <Tile label="حجوزات اليوم" value={reservations.length} />
-        <Tile label="بانتظار العربون" value={awaiting.length} />
-        <Tile label="مؤكدة" value={confirmed.length} />
-        <Tile label="تم الجلوس" value={seated.length} />
-        <Tile label="تحويلات للمراجعة" value={review.length} />
-        <Tile label="طلبات جارية" value={orders.length} />
-        <Tile label="طاولات مشغولة" value={occupied.length} />
-        <Tile label="لم يحضر" value={noShows.length} />
+        <Tile label={tr("حجوزات اليوم")} value={reservations.length} />
+        <Tile label={tr("بانتظار العربون")} value={awaiting.length} />
+        <Tile label={tr("مؤكدة")} value={confirmed.length} />
+        <Tile label={tr("تم الجلوس")} value={seated.length} />
+        <Tile label={tr("تحويلات للمراجعة")} value={review.length} />
+        <Tile label={tr("طلبات جارية")} value={orders.length} />
+        <Tile label={tr("طاولات مشغولة")} value={occupied.length} />
+        <Tile label={tr("لم يحضر")} value={noShows.length} />
       </div>
 
       <section className="panel">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold">عربون بانتظار المراجعة</h2>
-          <span className="text-sm text-muted">{snapshot ? `${review.length.toLocaleString("ar-EG")} تحويل` : "…"}</span>
+          <h2 className="text-xl font-bold">{tr("عربون بانتظار المراجعة")}</h2>
+          <span className="text-sm text-muted">{snapshot ? `${review.length.toLocaleString(locale)} ${tr("تحويل")}` : "…"}</span>
         </div>
         <div className="divide-y divide-line">
           {review.map(row => (
             <article key={row.id} className="flex flex-wrap items-start justify-between gap-4 py-4">
               <div className="space-y-1">
-                <p className="font-bold">{row.customerName ?? "ضيف"} · <bdi>{row.customerPhone ?? "—"}</bdi></p>
+                <p className="font-bold">{row.customerName ?? tr("ضيف")} · <bdi>{row.customerPhone ?? "—"}</bdi></p>
                 <p className="text-sm text-muted">
-                  طاولة <bdi>{row.tableLabel}</bdi> · {zoneLabels[row.zone] ?? row.zone} · {time.format(new Date(row.slot.startAt))} · {row.partySize.toLocaleString("ar-EG")} ضيوف
+                  {tr("طاولة")} <bdi>{row.tableLabel}</bdi> · {tr(zoneLabels[row.zone] ?? row.zone)} · {time.format(new Date(row.slot.startAt))} · {row.partySize.toLocaleString(locale)} {tr("ضيوف")}
                 </p>
-                <p className="text-sm">المبلغ: <bdi>{money(row.amountPiastres)}</bdi> · {methodLabels[row.method] ?? row.method}</p>
-                <p className="text-sm">مرجع التحويل: <bdi>{row.transferReference}</bdi> · أُرسل {time.format(new Date(row.submittedAt))}</p>
+                <p className="text-sm">{tr("المبلغ:")} <bdi>{money(row.amountPiastres,language)}</bdi> · {tr(methodLabels[row.method] ?? row.method)}</p>
+                <p className="text-sm">{tr("مرجع التحويل:")} <bdi>{row.transferReference}</bdi> · {tr("أُرسل")} {time.format(new Date(row.submittedAt))}</p>
               </div>
               <Receipt url={row.receiptImageUrl} token={token} />
             </article>
           ))}
         </div>
-        {!review.length && <p className="py-6 text-muted">{snapshot ? "لا توجد تحويلات بانتظار المراجعة." : "جارٍ تحميل التحويلات…"}</p>}
-        <p className="mt-4 text-sm text-muted">هذه اللوحة للقراءة فقط؛ تأكيد التحويل أو رفضه يُسجَّل من شاشة الاستقبال.</p>
+        {!review.length && <p className="py-6 text-muted">{snapshot ? tr("لا توجد تحويلات بانتظار المراجعة.") : tr("جارٍ تحميل التحويلات…")}</p>}
+        <p className="mt-4 text-sm text-muted">{tr("هذه اللوحة للقراءة فقط؛ تأكيد التحويل أو رفضه يُسجَّل من شاشة الاستقبال.")}</p>
       </section>
 
       <section className="panel">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold">قرارات العربون في هذا اليوم</h2>
-          <span className="text-sm text-muted">{snapshot ? `${decided.length.toLocaleString("ar-EG")} تحويل` : "…"}</span>
+          <h2 className="text-xl font-bold">{tr("قرارات العربون في هذا اليوم")}</h2>
+          <span className="text-sm text-muted">{snapshot ? `${decided.length.toLocaleString(locale)} ${tr("تحويل")}` : "…"}</span>
         </div>
         <div className="divide-y divide-line">
           {decided.map(row => (
             <article key={row.id} className="flex flex-wrap items-center justify-between gap-4 py-3">
               <div className="space-y-1">
-                <p className="font-bold">{row.customerName ?? "ضيف"} · <bdi>{money(row.amountPiastres)}</bdi></p>
+                <p className="font-bold">{row.customerName ?? tr("ضيف")} · <bdi>{money(row.amountPiastres,language)}</bdi></p>
                 <p className="text-sm text-muted">
-                  طاولة <bdi>{row.tableLabel}</bdi> · {time.format(new Date(row.slot.startAt))}
-                  {row.reviewedAt && <> · حُسم {time.format(new Date(row.reviewedAt))}</>}
+                  {tr("طاولة")} <bdi>{row.tableLabel}</bdi> · {time.format(new Date(row.slot.startAt))}
+                  {row.reviewedAt && <> · {tr("حُسم")} {time.format(new Date(row.reviewedAt))}</>}
                 </p>
-                {row.rejectionReason && <p className="text-sm">سبب الرفض: {row.rejectionReason}</p>}
+                {row.rejectionReason && <p className="text-sm">{tr("سبب الرفض:")} {row.rejectionReason}</p>}
               </div>
               <Chip colors={row.status === "confirmed" ? "status-tone status-emerald" : "status-tone status-rose"}>
-                {depositLabels[row.status]}
+                {tr(depositLabels[row.status])}
               </Chip>
             </article>
           ))}
         </div>
-        {!decided.length && <p className="py-6 text-muted">{snapshot ? "لا توجد قرارات عربون في هذا اليوم." : "جارٍ تحميل القرارات…"}</p>}
+        {!decided.length && <p className="py-6 text-muted">{snapshot ? tr("لا توجد قرارات عربون في هذا اليوم.") : tr("جارٍ تحميل القرارات…")}</p>}
       </section>
 
       <section className="panel">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold">الإشغال الآن</h2>
+          <h2 className="text-xl font-bold">{tr("الإشغال الآن")}</h2>
           <span className="text-sm text-muted">
-            {snapshot ? `${occupied.length.toLocaleString("ar-EG")} من ${occupancy.length.toLocaleString("ar-EG")} طاولة` : "…"}
+            {snapshot ? `${occupied.length.toLocaleString(locale)} ${tr("من")} ${occupancy.length.toLocaleString(locale)} ${tr("طاولة")}` : "…"}
           </span>
         </div>
         <div className="space-y-5">
           {zones.map(zone => (
             <div key={zone}>
-              <p className="mb-2 text-sm font-bold">{zoneLabels[zone] ?? zone}</p>
+              <p className="mb-2 text-sm font-bold">{tr(zoneLabels[zone] ?? zone)}</p>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                 {occupancy.filter(table => table.zone === zone).map(table => (
                   <div key={table.id} className={`rounded-xl border p-3 ${tableStates[table.state].colors}`}>
                     <span className="block text-lg font-bold" dir="auto">{table.label}</span>
-                    <span className="block text-sm">{tableStates[table.state].label}</span>
-                    <span className="block text-xs">{table.capacity.toLocaleString("ar-EG")} مقاعد</span>
+                    <span className="block text-sm">{tr(tableStates[table.state].label)}</span>
+                    <span className="block text-xs">{table.capacity.toLocaleString(locale)} {tr("مقاعد")}</span>
                     {table.state !== "free" && table.partySize !== null && (
                       <span className="block text-xs">
-                        {table.partySize.toLocaleString("ar-EG")} ضيوف
-                        {table.until && <> · حتى {time.format(new Date(table.until))}</>}
+                        {table.partySize.toLocaleString(locale)} {tr("ضيوف")}
+                        {table.until && <> · {tr("حتى")} {time.format(new Date(table.until))}</>}
                       </span>
                     )}
                   </div>
@@ -372,22 +378,22 @@ export function Dashboard({ session, branch, onExpired }: { session: Session; br
             </div>
           ))}
         </div>
-        {!occupancy.length && <p className="py-6 text-muted">{snapshot ? "لا توجد طاولات في هذا الفرع." : "جارٍ تحميل الإشغال…"}</p>}
+        {!occupancy.length && <p className="py-6 text-muted">{snapshot ? tr("لا توجد طاولات في هذا الفرع.") : tr("جارٍ تحميل الإشغال…")}</p>}
       </section>
 
       <section className="panel">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold">طلبات المطبخ الجارية</h2>
-          <span className="text-sm text-muted">{snapshot ? `${orders.length.toLocaleString("ar-EG")} طلب` : "…"}</span>
+          <h2 className="text-xl font-bold">{tr("طلبات المطبخ الجارية")}</h2>
+          <span className="text-sm text-muted">{snapshot ? `${orders.length.toLocaleString(locale)} ${tr("طلب")}` : "…"}</span>
         </div>
         <div className="divide-y divide-line">
           {orders.map(row => (
             <article key={row.id} className="flex flex-wrap items-start justify-between gap-4 py-4">
               <div className="space-y-1">
                 <p className="font-bold">
-                  طاولة <bdi>{row.tableLabel ?? "—"}</bdi>
-                  {row.zone && <> · {zoneLabels[row.zone] ?? row.zone}</>}
-                  <> · <bdi>{money(row.totalPiastres)}</bdi></>
+                  {tr("طاولة")} <bdi>{row.tableLabel ?? "—"}</bdi>
+                  {row.zone && <> · {tr(zoneLabels[row.zone] ?? row.zone)}</>}
+                  <> · <bdi>{money(row.totalPiastres,language)}</bdi></>
                 </p>
                 <ul className="text-sm text-muted">
                   {row.items.map(item => (
@@ -397,46 +403,47 @@ export function Dashboard({ session, branch, onExpired }: { session: Session; br
                   ))}
                 </ul>
                 <p className="text-sm text-muted">
-                  خرج للمطبخ {time.format(new Date(row.releaseAt))}
-                  {row.preparationEtaAt && <> · متوقع {time.format(new Date(row.preparationEtaAt))}</>}
+                  {tr("خرج للمطبخ")} {time.format(new Date(row.releaseAt))}
+                  {row.preparationEtaAt && <> · {tr("متوقع")} {time.format(new Date(row.preparationEtaAt))}</>}
                 </p>
               </div>
               <Chip colors={orderChips[row.status]}>{orderLabels[row.status]}</Chip>
             </article>
           ))}
         </div>
-        {!orders.length && <p className="py-6 text-muted">{snapshot ? "لا توجد طلبات جارية الآن." : "جارٍ تحميل الطلبات…"}</p>}
+        {!orders.length && <p className="py-6 text-muted">{snapshot ? tr("لا توجد طلبات جارية الآن.") : tr("جارٍ تحميل الطلبات…")}</p>}
       </section>
 
       <section className="panel">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold">حجوزات اليوم</h2>
-          <span className="text-sm text-muted">{snapshot ? `${reservations.length.toLocaleString("ar-EG")} حجز` : "…"}</span>
+          <h2 className="text-xl font-bold">{tr("حجوزات اليوم")}</h2>
+          <span className="text-sm text-muted">{snapshot ? `${reservations.length.toLocaleString(locale)} ${tr("حجز")}` : "…"}</span>
         </div>
         <div className="divide-y divide-line">
           {reservations.map(row => (
             <article key={row.id} className="flex flex-wrap items-center justify-between gap-4 py-3">
               <div className="space-y-1">
                 <p className="font-bold">
-                  طاولة <bdi>{row.tableLabel}</bdi> · {time.format(new Date(row.slot.startAt))}
-                  <> · {zoneLabels[row.zone] ?? row.zone}</>
+                  {tr("طاولة")} <bdi>{row.tableLabel}</bdi> · {time.format(new Date(row.slot.startAt))}
+                  <> · {tr(zoneLabels[row.zone] ?? row.zone)}</>
                 </p>
                 <p className="text-sm text-muted">
-                  {row.partySize.toLocaleString("ar-EG")} ضيوف · <bdi>{row.customerPhone ?? "دون حجز"}</bdi>
-                  {row.noShow && " · لم يحضر"}
+                  {row.partySize.toLocaleString(locale)} {tr("ضيوف ·")} <bdi>{row.customerPhone ?? tr("دون حجز")}</bdi>
+                  {row.noShow && " · " + tr("لم يحضر")}
                 </p>
-                <p className="text-sm">العربون: <bdi>{money(row.depositPiastres)}</bdi>
-                  {row.depositTransfer && <> · {depositLabels[row.depositTransfer.status]}</>}
+                <p className="text-sm">{tr("العربون:")} <bdi>{money(row.depositPiastres,language)}</bdi>
+                  {row.depositTransfer && <> · {tr(depositLabels[row.depositTransfer.status])}</>}
                 </p>
               </div>
-              <Chip colors={reservationChips[row.status]}>{reservationLabels[row.status]}</Chip>
+              <Chip colors={reservationChips[row.status]}>{tr(reservationLabels[row.status])}</Chip>
             </article>
           ))}
         </div>
-        {!reservations.length && <p className="py-6 text-muted">{snapshot ? "لا توجد حجوزات في هذا اليوم." : "جارٍ تحميل الحجوزات…"}</p>}
+        {!reservations.length && <p className="py-6 text-muted">{snapshot ? tr("لا توجد حجوزات في هذا اليوم.") : tr("جارٍ تحميل الحجوزات…")}</p>}
       </section>
 
-      {snapshot && <p className="text-sm text-muted">آخر قراءة {time.format(new Date(snapshot.generatedAt))} · تتحدث تلقائيًا كل نصف دقيقة.</p>}
+      </>}
+      {snapshot && <p className="text-sm text-muted">{tr("آخر قراءة")} {time.format(new Date(snapshot.generatedAt))} · {tr("تتحدث تلقائيًا كل نصف دقيقة.")}</p>}
     </div>
   );
 }

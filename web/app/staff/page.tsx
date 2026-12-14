@@ -4,6 +4,7 @@ import { useRef, useCallback, useEffect, useState } from "react";
 import { logout as signOut, rotate } from "../../lib/password";
 import { type Branch, type Session } from "../../lib/api";
 import { useTenantTheme } from "../../lib/theme";
+import { Operations } from "../operations";
 import { Dashboard } from "../dashboard";
 import { Kitchen } from "../kitchen";
 import { Login } from "../login";
@@ -12,6 +13,7 @@ import { Reception } from "../reception";
 const roleLabels = { owner:"المالك", manager: "المالك / المدير", reception: "الاستقبال", kitchen: "المطبخ" };
 
 export default function Home() {
+  const { language:lang,toggleLanguage }=useTenantTheme();
   const [auth, setAuth] = useState<{ session: Session; branch: Branch }>();
   const [view, setView] = useState<"reception" | "kitchen" | "dashboard">("reception");
   const [notice, setNotice] = useState("");
@@ -61,28 +63,25 @@ export default function Home() {
     }
   }
 
+  const en=lang==="en";
   return (
-    <div className="staff" lang="ar" dir="rtl">
+    <div className="staff" lang={lang} dir={en?"ltr":"rtl"}>
       <header className="border-b border-line bg-panel">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-4 px-5 py-4 sm:px-8">
           <div className="me-auto flex items-center gap-3">
             {theme.logoUrl && <img src={theme.logoUrl} alt={tenant.name} className="size-9 rounded-full object-cover" />}
             <div>
               <p className="text-lg font-bold brand">{tenant.name}</p>
-              <p className="text-xs text-muted"><bdi>{branch.name}</bdi> · {roleLabels[role]}</p>
+              <p className="text-xs text-muted"><bdi>{branch.name}</bdi> · {en?role:roleLabels[role]}</p>
             </div>
           </div>
-          {role === "manager" && (
-            <nav aria-label="أقسام المطعم" className="flex gap-2">
-              <button className={view === "dashboard" ? "action" : "secondary"} aria-current={view === "dashboard" ? "page" : undefined} onClick={() => setView("dashboard")}>لوحة المدير</button>
-              <button className={view === "reception" ? "action" : "secondary"} aria-current={view === "reception" ? "page" : undefined} onClick={() => setView("reception")}>الاستقبال</button>
-              <button className={view === "kitchen" ? "action" : "secondary"} aria-current={view === "kitchen" ? "page" : undefined} onClick={() => setView("kitchen")}>المطبخ</button>
-            </nav>
-          )}
-          <button className="secondary" onClick={() => void logout()} disabled={loggingOut}>تسجيل الخروج</button>
+          <button className="secondary" onClick={toggleLanguage}>{en?"العربية":"English"}</button>
+          <button className="secondary" onClick={() => void logout()} disabled={loggingOut}>{en?"Sign out":"تسجيل الخروج"}</button>
         </div>
       </header>
       <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8">
+        <Operations session={session} branch={branch} onExpired={expire}>
+
         {role === "kitchen" || (role === "manager" && view === "kitchen")
           ? <Kitchen session={session} branch={branch} onExpired={expire} />
           : role === "owner"
@@ -90,6 +89,7 @@ export default function Home() {
           : role === "manager" && view === "dashboard"
             ? <Dashboard session={session} branch={branch} onExpired={expire} />
             : <Reception session={session} branch={branch} onExpired={expire} />}
+        </Operations>
       </main>
     </div>
   );

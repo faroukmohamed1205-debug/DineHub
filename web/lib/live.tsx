@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, describe, type Session } from "./api";
+import { useLabels } from "../lib/labels";
 
 export function useLive<T>(
   session: Session,
@@ -140,10 +141,11 @@ export function useLive<T>(
 }
 
 export function Connection({ state }: { state: "connecting" | "online" | "offline" }) {
+  const {tr,locale,language}=useLabels();
   return (
     <span role="status" className="inline-flex items-center gap-2 text-sm font-medium text-muted">
       <span aria-hidden="true" className={`size-2 rounded-full ${state === "online" ? "bg-emerald-500" : "bg-amber-500"}`} />
-      {{ connecting: "جارٍ الاتصال", online: "تحديث مباشر", offline: "انقطع الاتصال · جارٍ إعادة المحاولة" }[state]}
+      {{ connecting: tr("جارٍ الاتصال"), online: tr("تحديث مباشر"), offline: tr("انقطع الاتصال · جارٍ إعادة المحاولة") }[state]}
     </span>
   );
 }
