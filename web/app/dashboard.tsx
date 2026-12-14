@@ -1,9 +1,12 @@
 "use client";
 
+import { OrderLine } from "./order-line";
+
 import { useEffect, useState, type ReactNode } from "react";
+import { apiRoot } from "../lib/api";
 import {
   api, ApiError, describe, money,
-  type Branch, type OrderStatus, type ReservationStatus, type Session,
+  type Branch, type Order, type OrderStatus, type ReservationStatus, type Session,
 } from "../lib/api";
 import { useLabels } from "../lib/labels";
 
@@ -63,7 +66,7 @@ type DashboardOrder = {
   preparationEtaAt: string | null;
   tableLabel: string | null;
   zone: string | null;
-  items: { menuItemId: string; name: string; quantity: number; status: "placed" | "preparing" | "ready" }[];
+  items: Order["items"];
 };
 
 type DashboardTable = {
@@ -167,7 +170,7 @@ function Receipt({ url, token }: { url: string | null; token: string }) {
     if (!url || !url.startsWith("/")) return;
     const controller = new AbortController();
     let objectUrl = "";
-    fetch(`/api/dinehub${url}`, {
+    fetch(`${apiRoot()}${url.replace(/^\/v1/, "")}`, {
       headers: { Authorization: `Bearer ${token}` }, signal: controller.signal, cache: "no-store",
     }).then(response => {
       if (!response.ok) throw new Error(String(response.status));
@@ -394,8 +397,8 @@ export function Dashboard({ session, branch, onExpired }: { session: Session; br
                 </p>
                 <ul className="text-sm text-muted">
                   {row.items.map(item => (
-                    <li key={item.menuItemId}>
-                      {item.name} × {item.quantity.toLocaleString("ar-EG")} · {orderLabels[item.status]}
+                    <li key={item.lineId}>
+                      <OrderLine item={item} /> {orderLabels[item.status]}
                     </li>
                   ))}
                 </ul>

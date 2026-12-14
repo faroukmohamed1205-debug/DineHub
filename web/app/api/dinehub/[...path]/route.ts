@@ -5,6 +5,8 @@ const uuid = "[0-9a-fA-F-]{36}";
 const platformLabels = new Set(["www", "app", "api", "admin", "static", "cdn", "localhost", "test", "127", "0"]);
 const routes: Record<string, RegExp[]> = {
   GET: [
+    /^auth\/me$/,
+    /^management\/branches$/,
     /^theme$/,
     /^restaurants$/,
     new RegExp(`^restaurants/${uuid}/branches$`),
@@ -21,6 +23,8 @@ const routes: Record<string, RegExp[]> = {
     new RegExp(`^transfers/${uuid}/receipt$`),
   ],
   POST: [
+    /^auth\/(login|refresh|logout)$/,
+    /^(activation|staff\/accept)$/,
     /^sessions$/,
     /^reservations\/walk-in$/,
     new RegExp(`^transfers/${uuid}/(confirm|reject)$`),
@@ -47,12 +51,15 @@ function projectOrder(order: Order): Order {
     status: order.status,
     releaseAt: order.releaseAt,
     preparationEtaAt: order.preparationEtaAt,
-    items: order.items.map(({ menuItemId, name, quantity, status }) => ({ menuItemId, name, quantity, status })),
+    items: order.items.map(({ lineId, menuItemId, name, nameAr, quantity, status, notes, lineTotalPiastres, selectedOptions }) => ({ lineId, menuItemId, name, nameAr, quantity, status, notes, lineTotalPiastres, selectedOptions })),
   };
 }
 
 async function forward(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
-  const path = (await params).path.join("/");
+  const segments = (await params).path;
+  const tenant = segments[0] === "r" ? segments[1] : undefined;
+  if (tenant && !/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(tenant)) return new Response(null,{status:404});
+  const path = segments.slice(tenant ? 2 : 0).join("/");
   const demoLogin = process.env.DEV_AUTH === "1" && request.method === "POST" && path === "dev/sessions";
   if (!demoLogin && !routes[request.method]?.some(route => route.test(path))) {
     return Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
@@ -68,7 +75,8 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
   const host = request.headers.get("host") ?? request.nextUrl.host;
   const hostname = host.split(":")[0].toLowerCase().replace(/\.$/, "");
   const slug = hostname.split(".")[0];
-  if (/^[a-z0-9.-]+\.[a-z0-9-]+$/.test(hostname) && /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(slug) && !platformLabels.has(slug)) {
+  if (tenant) upstream.pathname = `/r/${tenant}${upstream.pathname}`;
+  else if (/^[a-z0-9.-]+\.[a-z0-9-]+$/.test(hostname) && /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(slug) && !platformLabels.has(slug)) {
     upstream.pathname = `/r/${slug}${upstream.pathname}`;
   }
   upstream.search = request.nextUrl.search;

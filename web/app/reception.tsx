@@ -1,4 +1,5 @@
 "use client";
+import { apiRoot } from "../lib/api";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { all, api, ApiError, describe, money, type Branch, type Reservation, type Session, type ServiceHours, type Table, type Transfer } from "../lib/api";
@@ -44,7 +45,7 @@ function Receipt({ transfer, token }: { transfer: Transfer; token: string }) {
     if (!target || !target.startsWith("/")) return;
     const controller = new AbortController();
     let objectUrl = "";
-    fetch(`/api/dinehub${target.replace(/^\/v1/, "")}`, {
+    fetch(`${apiRoot()}${target.replace(/^\/v1/, "")}`, {
       headers: { Authorization: `Bearer ${token}` }, signal: controller.signal, cache: "no-store",
     }).then(response => {
       if (!response.ok) throw new Error(String(response.status));

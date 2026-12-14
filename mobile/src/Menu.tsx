@@ -1,115 +1,99 @@
-import { useGuestCopy } from './guestCopy';
-import { randomUUID } from 'expo-crypto';
-import { useCallback, useState } from 'react';
-import { Image } from 'react-native';
-import { list, menuCopy, MenuItem, message, moods, Mood, request } from './api';
+import { useCallback } from 'react';
+import type { DirectoryRestaurant } from './api';
 import { useRead } from './hooks';
-import { useTheme } from './theme';
-import { Button, Card, Copy, LoadState } from './ui';
-import { useStyles } from './ui';
+import { pick, readDirectory } from './marketplace/catalog';
+import { useCapabilities } from './marketplace/capabilities';
+import { useCopy } from './marketplace/copy';
+import { enabled } from './marketplace/flags';
+import { MEmpty, MError, MLoading, MOffline, T } from './marketplace/kit';
+import { menuText } from './marketplace/menu-copy';
+import { useMarketplace } from './marketplace/provider';
+import { OrderableMenu } from './marketplace/screens/OrderableMenu';
+import { resolveStorefront } from './marketplace/storefront';
+import { View } from 'react-native';
 
-type GuestReservation = { id: string; status: string };
+const NO_LISTINGS: DirectoryRestaurant[] = [];
 
-async function storefrontMenu(signal: AbortSignal) {
-  const restaurants = await list<{ id: string }>('/v1/restaurants', { signal });
-  for (const restaurant of restaurants) {
-    const branches = await list<{ id: string }>('/v1/restaurants/' + restaurant.id + '/branches', { signal });
-    if (branches.length) return list<MenuItem>('/v1/branches/' + branches[0].id + '/menu', { signal });
+/**
+ * The customer's own menu entry point.
+ *
+ * It used to be a second ordering implementation: its own `Record<string, number>`
+ * cart, its own client-computed total, and its own legacy
+ * POST /v1/reservations/{id}/orders body `{items: [{menuItemId, quantity}]}`,
+ * which cannot express a required choice — so a Turkish coffee could only ever be
+ * ordered at its base price, and the same app had two different answers to "add
+ * this to my order".
+ *
+ * There is now one ordering path. This screen resolves which restaurant the
+ * customer's storefront belongs to and hands the whole ordering body to
+ * OrderableMenu: the served choice groups, the variant cart, the send action and
+ * the order it answers with. The listing's slug is what the tenant routes are
+ * addressed under, so a listing without one is not guessed at — the screen says
+ * so and points at the directory, and the storefront keeps its own mood filter
+ * over the mood tags the served rows carry.
+ *
+ * Direct restaurant links and the marketplace's own navigation are untouched:
+ * the storefront is still its own screen, and a sent order is followed through
+ * the nav the app already has.
+ */
+export function GuestMenu({
+  token,
+  onBook,
+  onTrack,
+}: {
+  token?: string;
+  onBook: () => void;
+  /** Where a sent order is followed; the storefront's only way out to tracking. */
+  onTrack?: (target: { slug: string; orderId: string }) => void;
+}) {
+  const { app } = useMarketplace();
+  const { t, language } = useCopy();
+  const { features, checking } = useCapabilities();
+  const directory = enabled(features, 'directory');
+  const load = useCallback(
+    (signal: AbortSignal) => (directory ? readDirectory({}, signal) : Promise.resolve(NO_LISTINGS)),
+    [directory],
+  );
+  const read = useRead(load, 120000);
+  const view = resolveStorefront({
+    features,
+    checking,
+    listings: directory ? read.data : undefined,
+    errorCode: directory && read.error !== undefined ? (read.code ?? 'UNKNOWN') : undefined,
+  });
+
+  if (view.state === 'orderable') {
+    const listing = view.listing;
+    return (
+      <OrderableMenu
+        slug={listing.slug}
+        branchId={listing.branchId}
+        branchName={pick(listing.name, language)}
+        token={token}
+        moodFilter
+        onTrack={orderId => onTrack?.({ slug: listing.slug, orderId })}
+      />
+    );
   }
-  return [];
-}
 
-export function GuestMenu({ token, onBook }: { token?: string; onBook: () => void }) {
-  const { en, t, price } = useGuestCopy();
-  const load = useCallback((signal: AbortSignal) => storefrontMenu(signal), []);
-  const { data, error, refresh } = useRead(load, 60000);
-  const { language } = useTheme();
-  const styles = useStyles();
-  const [mood, setMood] = useState<Mood>();
-  const [cart, setCart] = useState<Record<string, number>>({});
-  const [notice, setNotice] = useState<string>();
-  const [submittedTotal, setSubmittedTotal] = useState<number>();
-  const [busy, setBusy] = useState(false);
+  if (view.state === 'loading' || view.state === 'checking') return <MLoading />;
 
-  // The mood chips tag the items themselves, not only the table search.
-  const items = data?.filter(item => !mood || (item.moodTags ?? []).includes(mood));
-  const lines = Object.entries(cart).filter(([, quantity]) => quantity > 0)
-    .map(([menuItemId, quantity]) => ({ menuItemId, quantity }));
-  const total = lines.reduce((sum, current) =>
-    sum + (data?.find(item => item.id === current.menuItemId)?.pricePiastres ?? 0) * current.quantity, 0);
-
-  function change(id: string, delta: number) {
-    setNotice(undefined);
-    setSubmittedTotal(undefined);
-    setCart(current => ({ ...current, [id]: Math.min(99, Math.max(0, (current[id] ?? 0) + delta)) }));
+  if (view.state === 'error') {
+    const retry = read.refresh;
+    return view.network ? <MOffline onRetry={retry} /> : <MError onRetry={retry} />;
   }
 
-  async function submit() {
-    if (busy || !lines.length) return;
-    setBusy(true);
-    setSubmittedTotal(undefined);
-    setNotice(undefined);
-    try {
-      if (!token) {
-        setNotice('اختيارك محفوظ. احجز ترابيزة عشان نوصّل الطلب للمطبخ.');
-        onBook();
-        return;
-      }
-      const reservations = await list<GuestReservation>('/v1/reservations', { token });
-      const active = reservations.find(row => row.status === 'confirmed' || row.status === 'seated');
-      if (!active) {
-        setNotice('اختيارك محفوظ. احجز ترابيزة عشان نوصّل الطلب للمطبخ.');
-        onBook();
-        return;
-      }
-      const order = await request<{ totalPiastres: number }>('/v1/reservations/' + active.id + '/orders', {
-        method: 'POST', token, key: randomUUID(), body: { items: lines },
-      });
-      setCart({});
-      setNotice(undefined);
-      setSubmittedTotal(order.totalPiastres);
-      refresh();
-    } catch (cause) {
-      setNotice(message(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <>
-    <Copy tone="title">{t('المنيو')}</Copy>
-    <Copy tone="muted">{t('اختار مزاجك، وأضف اللي يعجبك للطلب.')}</Copy>
-    <Card>
-      <Copy tone="heading">{t('فلتر المزاج')}</Copy>
-      <Copy tone="muted">{t('كل صنف متعلّم بمزاجه، زي ترابيزات القعدة.')}</Copy>
-      <Button label={t('الكل')} selected={!mood} onPress={() => setMood(undefined)} secondary />
-      {(Object.entries(moods) as [Mood, string][]).map(([key, label]) =>
-        <Button key={key} label={t(label)} selected={mood === key} onPress={() => setMood(key)} secondary />)}
-    </Card>
-    {!items ? <LoadState error={error} refresh={refresh} /> : items.length === 0 ?
-      <Copy>{t('مفيش أصناف متاحة للمزاج ده دلوقتي.')}</Copy> :
-      items.map(item => {
-        const { tagline, story } = menuCopy(item, language);
-        return <Card key={item.id}>
-          {!!item.imageUrl && <Image accessibilityLabel={item.name} source={{ uri: item.imageUrl }} style={styles.photo} />}
-          <Copy tone="heading">{item.name}</Copy>
-          {!!tagline && <Copy tone="accent">{tagline}</Copy>}
-          {!!story && <Copy tone="muted">{story}</Copy>}
-          <Copy>{price(item.pricePiastres)}</Copy>
-          <Button label={t('أضف ') + item.name} onPress={() => change(item.id, 1)}
-            disabled={busy || (cart[item.id] ?? 0) >= 99} secondary />
-          {!!cart[item.id] && <Button label={t('قلّل ') + item.name} onPress={() => change(item.id, -1)} disabled={busy} secondary />}
-          {!!cart[item.id] && <Copy tone="accent">{en ? 'In your order: ' : 'في الطلب: '}{cart[item.id]}</Copy>}
-        </Card>;
-      })}
-    {submittedTotal !== undefined && <Copy tone="muted">
-      {en ? 'Order placed. Total: ' : 'اتسجل طلبك. الإجمالي: '}{price(submittedTotal)}
-    </Copy>}
-    {!!notice && <Copy tone="muted">{t(notice)}</Copy>}
-    {!!lines.length && <Card>
-      <Copy tone="heading">{en ? `Your order (${lines.length})` : `طلبك (${lines.length} صنف)`}</Copy>
-      <Copy>{en ? 'Total: ' : 'الإجمالي: '}{price(total)}</Copy>
-      <Button label={busy ? t('جاري التسجيل…') : t('سجّل الطلب')} onPress={submit} disabled={busy} />
-    </Card>}
-  </>;
+  return (
+    <View style={{ gap: app.spacing.md }}>
+      <T tone="title">{menuText('storefront.title', language)}</T>
+      <MEmpty
+        title={view.state === 'unavailable'
+          ? menuText('storefront.unavailable', language)
+          : menuText('storefront.empty', language)}
+        body={t('profile.signInPrompt')}
+        action={t('nav.explore')}
+        onAction={onBook}
+      />
+    </View>
+  );
 }

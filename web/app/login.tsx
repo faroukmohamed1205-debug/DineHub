@@ -4,10 +4,14 @@ import { useEffect, useState, type FormEvent } from "react";
 import { all, api, describe, type Branch, type Restaurant, type Session } from "../lib/api";
 import { useTenantTheme } from "../lib/theme";
 
+import { passwordLogin } from "../lib/password";
+
 const demo = process.env.NEXT_PUBLIC_DEV_AUTH === "1";
 
 export function Login({ onLogin, notice }: { onLogin: (session: Session, branch: Branch) => void; notice: string }) {
-  const { tenant, theme } = useTenantTheme();
+  const [password, mode] = useState(!demo);
+  const { tenant, theme, language, toggleLanguage } = useTenantTheme();
+  const en = language === "en";
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [restaurant, setRestaurant] = useState("");
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -18,6 +22,7 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
+    if (password) return;
     const controller = new AbortController();
     all<Restaurant>("restaurants", undefined, controller.signal).then(rows => {
       setRestaurants(rows);
@@ -27,10 +32,11 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
       if (!controller.signal.aborted) setCatalogError(describe(error));
     });
     return () => controller.abort();
-  }, [retry]);
+  }, [retry,password]);
 
   useEffect(() => {
     if (!restaurant) return;
+    if (password) return;
     const controller = new AbortController();
     all<Branch>(`restaurants/${restaurant}/branches`, undefined, controller.signal).then(rows => {
       setBranches(rows);
@@ -40,16 +46,22 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
       if (!controller.signal.aborted) setCatalogError(describe(error));
     });
     return () => controller.abort();
-  }, [restaurant, retry]);
+  }, [restaurant, retry,password]);
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const branch = branches.find(row => row.id === branchId);
-    if (!branch || busy) return;
+    if (busy) return;
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
     try {
+      if (password) {
+        const result = await passwordLogin(form);
+        onLogin(result.session, result.branch);
+        return;
+      }
+      if (!branch) return;
       const session = await api<Session>(demo ? "dev/sessions" : "sessions", {
         method: "POST",
         body: demo ? { branchId, role: form.get("role") } : { branchId, identityToken: String(form.get("identity")).trim() },
@@ -61,7 +73,7 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
       }
       onLogin(session, branch);
     } catch (error) {
-      setError(describe(error));
+      setError(en?"Sign-in failed. Check your credentials and restaurant.":describe(error));
     } finally {
       setBusy(false);
     }
@@ -81,17 +93,25 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
             <span>{tenant.name}</span>
           </div>
           <div>
-            <p className="mb-4 text-sm font-bold" style={{ color: "var(--dh-accent)" }}>تشغيل المطعم</p>
-            <h1 className="text-4xl font-bold leading-tight">الاستقبال والمطبخ</h1>
-            <p className="mt-5 max-w-xs leading-loose opacity-85">تابع الحجوزات والطاولات وطلبات المطبخ لحظة بلحظة.</p>
+            <p className="mb-4 text-sm font-bold" style={{ color: "var(--dh-accent)" }}>{en?"Restaurant operations":"تشغيل المطعم"}</p>
+            <h1 className="text-4xl font-bold leading-tight">{en?"Reception and kitchen":"الاستقبال والمطبخ"}</h1>
+            <p className="mt-5 max-w-xs leading-loose opacity-85">{en?"Follow bookings, tables and kitchen tickets in one place.":"تابع الحجوزات والطاولات وطلبات المطبخ لحظة بلحظة."}</p>
           </div>
         </section>
         <form onSubmit={login} className="space-y-5 p-8 md:p-12">
-          <h2 className="text-2xl font-bold">دخول الموظفين</h2>
+          <h2 className="text-2xl font-bold">{en?"Staff sign-in":"دخول الموظفين"}</h2>
           {notice && <p role="status" className="notice">{notice}</p>}
-          {catalogError && <div className="notice" role="status">{catalogError} <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>إعادة المحاولة</button></div>}
+          <div className="flex gap-4 text-sm underline">
+            <button type="button" disabled={busy} onClick={()=>mode(!password)}>{password ? (demo?"دخول العرض":"رمز الهوية · Identity") : "البريد · Email"}</button>
+            <button type="button" onClick={toggleLanguage}>{language==="en"?"العربية":"English"}</button>
+          </div>
+          {!password && catalogError && <div className="notice" role="status">{catalogError} <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>إعادة المحاولة</button></div>}
           {error && <p role="alert" className="notice">{error}</p>}
-          <label className="block space-y-2 text-sm font-bold">المطعم
+          {password ? <>
+            <label className="block">{language==="en"?"Email":"البريد الإلكتروني"}<input name="email" dir="ltr" className="field mt-2" type="email" required autoComplete="username" /></label>
+            <label className="block">{language==="en"?"Password":"كلمة المرور"}<input name="password" dir="ltr" className="field mt-2" type="password" required maxLength={256} autoComplete="current-password" /></label>
+          </> : <>
+          <label className="block space-y-2 text-sm font-bold">{en?"Restaurant":"المطعم"}
             <select className="field mt-2" value={restaurant} disabled={busy || !restaurants.length} onChange={event => {
               setBranches([]);
               setBranchId("");
@@ -101,7 +121,7 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
               {restaurants.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
           </label>
-          <label className="block space-y-2 text-sm font-bold">الفرع
+          <label className="block space-y-2 text-sm font-bold">{en?"Branch":"الفرع"}
             <select className="field mt-2" value={branchId} disabled={busy || !branches.length} onChange={event => setBranchId(event.target.value)}>
               {!branches.length && <option value="">اختيار الفرع</option>}
               {branches.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
@@ -114,12 +134,13 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
               <option value="kitchen">المطبخ</option>
             </select>
           </label> : <>
-          <label className="block space-y-2 text-sm font-bold">رمز هوية الموظف
+          <label className="block space-y-2 text-sm font-bold">{en?"Staff identity token":"رمز هوية الموظف"}
             <input className="field mt-2" name="identity" type="password" dir="ltr" autoComplete="off" spellCheck={false} required disabled={busy} />
           </label>
-          <p className="text-sm text-muted">استخدم الرمز الصادر من مزوّد الهوية المعتمد لمطعمك.</p>
+          <p className="text-sm text-muted">{en?"Use a token issued by your restaurant’s identity provider.":"استخدم الرمز الصادر من مزوّد الهوية المعتمد لمطعمك."}</p>
           </>}
-          <button className="action w-full" disabled={!branchId || busy}>{busy ? "جارٍ تسجيل الدخول…" : "تسجيل الدخول"}</button>
+          </>}
+          <button className="action w-full" disabled={(!password && !branchId) || busy}>{busy ? "…" : en?"Sign in":"تسجيل الدخول"}</button>
         </form>
       </div>
     </main>

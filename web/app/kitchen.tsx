@@ -1,9 +1,12 @@
 "use client";
 
+import { OrderLine } from "./order-line";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { all, api, ApiError, describe, type Branch, type Order, type OrderStatus, type Session } from "../lib/api";
 import { useLabels } from "../lib/labels";
 import { Connection, useLive } from "../lib/live";
+import { useTenantTheme } from "../lib/theme";
 
 const statuses = {
   placed: { label: "جديد", colors: "status-tone status-blue" },
@@ -33,6 +36,7 @@ export function Kitchen({ session, branch, onExpired }: { session: Session; bran
   const {tr,locale,language}=useLabels();
   const token = session.sessionToken;
   const topics = useMemo(() => [`branch.${branch.id}.kitchen`], [branch.id]);
+  const {language:lineLanguage}=useTenantTheme();
   const previous = useRef<{ active: Order[]; served: Order[] }>({ active: [], served: [] });
   const load = useCallback(async (signal: AbortSignal) => {
     const active = await all<Order>(`branches/${branch.id}/kitchen/orders`, token, signal);
@@ -84,12 +88,12 @@ export function Kitchen({ session, branch, onExpired }: { session: Session; bran
     }
   }
 
-  async function advance(orderId: string, status: OrderStatus, itemId?: string) {
+  async function advance(orderId: string, status: OrderStatus, lineId?: string) {
     if (busy || connection !== "online") return;
     setBusy(orderId);
     setFeedback("");
     try {
-      const path = itemId ? `orders/${orderId}/items/${itemId}` : `orders/${orderId}`;
+      const path = lineId ? `orders/${orderId}/items/${lineId}` : `orders/${orderId}`;
       await api(path, { token, method: "PATCH", body: { status } });
       refresh();
     } catch (error) {
@@ -128,14 +132,14 @@ export function Kitchen({ session, branch, onExpired }: { session: Session; bran
             </div>
             <ul className="divide-y divide-line border-y border-line">
               {order.items.map(item => (
-                <li key={item.menuItemId} className="flex items-center justify-between gap-2 py-3">
-                  <span className="font-bold">{item.quantity.toLocaleString("ar-EG")} × <bdi>{item.name}</bdi></span>
+                <li key={item.lineId} className="flex items-center justify-between gap-2 py-3">
+                  <OrderLine item={item} />
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     <span className="text-xs text-muted">{tr(statuses[item.status].label)}</span>
                     {(order.status === "placed" || order.status === "preparing") && item.status !== "ready" &&
                       <button className="secondary" disabled={!!busy || connection !== "online"}
-                        onClick={() => void advance(order.id, item.status === "placed" ? "preparing" : "ready", item.menuItemId)}>
-                        {item.status === "placed" ? "بدء تحضير الصنف" : "الصنف جاهز"}
+                        onClick={() => void advance(order.id, item.status === "placed" ? "preparing" : "ready", item.lineId)}>
+                        {lineLanguage === "en" ? (item.status === "placed" ? "Start item" : "Mark ready") : item.status === "placed" ? "بدء تحضير الصنف" : "الصنف جاهز"}
                       </button>}
                   </div>
                 </li>
