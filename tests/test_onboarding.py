@@ -73,7 +73,10 @@ async def test_clean_onboarding(monkeypatch):
 
 
 async def lifecycle(client, monkeypatch):
-    base = "/r/nile-table/v1"
+    base = "/r/admin/v1"
+    assert await app.state.db.fetchval("SELECT count(*) FROM active_tenant_directory") == 0
+    assert await app.state.db.fetchval("SELECT count(*) FROM restaurants") == 0
+    assert (await client.get(base + "/restaurants")).status_code == 404
     url = base + "/platform/onboarding"
     secret = secrets.token_urlsafe(24)
     email = "admin@example.org"

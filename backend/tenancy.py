@@ -122,6 +122,11 @@ class TenantDirectory:
 async def resolve(directory, scope):
     """Resolve the request to a tenant and return (tenant, rewritten path)."""
     slug, path = split_route(scope.get("path", "/"))
+    if slug == "admin" and scope.get("type") == "http" and (
+        path in {"/v1/auth/login", "/v1/auth/refresh", "/v1/auth/logout", "/v1/auth/me"}
+        or path.startswith(("/v1/platform/onboarding", "/v1/directory/"))
+    ):
+        return Tenant(UUID("00000000-0000-4000-8000-000000000001"), "admin", "DineHub"), path
     if slug is None:
         slug = slug_from_host(host_of(scope))
     if slug is None:

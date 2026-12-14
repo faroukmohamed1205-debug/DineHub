@@ -1,10 +1,10 @@
 # Restaurant onboarding v1
 
-Apply ledger migration 0003 on upgrades. For a fresh installation run the role,
+Apply ledger migrations through 0006 on upgrades. The reserved admin context is suspended and never appears as a restaurant. For a fresh installation run the role,
 schema and access scripts, baseline the ledger and omit seed.sql. Run
 `python -m backend.bootstrap_admin` interactively with the migration login.
 It accepts an email and hidden 16–256 character password once under a lock.
-Use the schema's initial /r/nile-table context for control operations even
+Use the schema's initial /r/admin context for control operations even
 after more tenants arrive. POST /v1/auth/login with email, password and
 scope "platform". Send its accessToken as Bearer on every platform call.
 

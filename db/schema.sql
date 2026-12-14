@@ -82,15 +82,10 @@ CREATE TABLE tenant_theme (
     radius smallint NOT NULL CHECK (radius BETWEEN 0 AND 32)
 );
 
--- The single tenant every pre-Stage-10 row is backfilled into. It is built from
--- the restaurant data that shipped before multi-tenancy.
-INSERT INTO tenants (id, slug, name)
-VALUES ('10000000-0000-4000-8000-000000000001', 'nile-table', 'Nile Table');
-INSERT INTO tenant_theme (tenant_id, logo_url, "primary", secondary, accent, bg, surface, text,
-                          bg_dark, surface_dark, text_dark, font_ar, font_en, radius)
-VALUES ('10000000-0000-4000-8000-000000000001', '/nile-table.svg', '#245344', '#0b6754', '#c9a227',
-        '#f8f3ea', '#fffcf6', '#212a24',
-        '#141a18', '#1e2724', '#f2ede3', 'Noto Sans Arabic', 'Noto Sans', 18);
+-- Non-operating scope for platform refresh tokens and audit foreign keys.
+-- It has no restaurant, staff or public directory entry.
+INSERT INTO tenants(id,slug,name,status)
+VALUES ('00000000-0000-4000-8000-000000000001','admin','DineHub','suspended');
 
 -- A row is stamped with the tenant of the request that created it. Statements that
 -- arrive outside a tenant scope (migrations, fixtures) land on the backfilled tenant.

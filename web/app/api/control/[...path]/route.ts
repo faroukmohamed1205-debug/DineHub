@@ -15,7 +15,7 @@ async function forward(
   if (
     !/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(slug) ||
     !allowed[req.method]?.test(path) ||
-    (path.startsWith("platform/") && slug !== "nile-table")
+    (path.startsWith("platform/") && slug !== "admin")
   )
     return new Response(null, { status: 404 });
   const url = new URL(

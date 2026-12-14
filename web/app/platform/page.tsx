@@ -93,7 +93,7 @@ export default function Platform() {
     lock(true);
     fail("");
     const d = new FormData(e.currentTarget),
-      context = pub ? slug : "nile-table";
+      context = pub ? slug : "admin";
     try {
       const pair = await request<Pair & { principal: { role: string } }>(
         context,
