@@ -1,8 +1,9 @@
-export type Role = "manager" | "reception" | "kitchen";
+export type Role = "owner" | "manager" | "reception" | "kitchen";
 export type Session = {
+  refreshToken?: string;
   sessionToken: string;
   expiresAt: string;
-  principal: { type: "staff"; staffId: string; branchId: string; role: Role };
+  principal: { type: "staff"; staffId?: string; branchId: string; role: Role };
 };
 export type Page<T> = { items: T[]; nextCursor: string | null };
 export type Restaurant = { id: string; name: string };
@@ -79,7 +80,16 @@ export type Order = {
   status: OrderStatus;
   releaseAt: string;
   preparationEtaAt: string | null;
-  items: { menuItemId: string; name: string; quantity: number; status: "placed" | "preparing" | "ready" }[];
+  items: {
+    lineId: string;
+    nameAr: string | null;
+    notes: string | null;
+    lineTotalPiastres: number;
+    selectedOptions: {
+      groupId: string; groupAr: string; groupEn: string;
+      id: string; labelAr: string; labelEn: string;
+    }[];
+    menuItemId: string; name: string; quantity: number; status: "placed" | "preparing" | "ready" }[];
 };
 
 export class ApiError extends Error {
@@ -90,7 +100,7 @@ export class ApiError extends Error {
 
 export async function api<T>(path: string, options: {
   token?: string;
-  method?: "POST" | "PATCH" | "DELETE";
+  method?: "PUT" | "POST" | "PATCH" | "DELETE";
   body?: object;
   key?: string;
   signal?: AbortSignal;
@@ -99,7 +109,7 @@ export async function api<T>(path: string, options: {
   if (options.token) headers.set("Authorization", `Bearer ${options.token}`);
   if (options.key) headers.set("Idempotency-Key", options.key);
   if (options.body) headers.set("Content-Type", "application/json");
-  const response = await fetch(`/api/dinehub/${path}`, {
+  const response = await fetch(`${apiRoot()}/${path}`, {
     method: options.method ?? "GET",
     body: options.body ? JSON.stringify(options.body) : undefined,
     headers,
@@ -128,6 +138,24 @@ export async function all<T>(path: string, token?: string, signal?: AbortSignal)
 }
 
 export function describe(error: unknown) {
+  if (typeof document !== "undefined" && document.documentElement.lang === "en") {
+    const messages: Record<string, string> = {
+      UNAUTHENTICATED: "Your session expired or the sign-in token is invalid.",
+      FORBIDDEN: "Your account cannot perform this action.",
+      INVALID_STATE: "The current state does not allow this action. Reload and try again.",
+      INVALID_REQUEST: "Check the values you entered.",
+      HOLD_EXPIRED: "This reservation hold expired.",
+      EXTENSION_CONFLICT: "The extension overlaps another reservation.",
+      OUTSIDE_SERVICE_HOURS: "This visit falls outside branch service hours.",
+      TABLE_OCCUPIED: "Move the seated party or release the table after they leave.",
+      SLOT_UNAVAILABLE: "This table is unavailable.",
+      PAYMENT_EXISTS: "A payment request already exists for this deposit.",
+      TRANSFER_EXISTS: "A receipt already exists for this reservation.",
+      RATE_LIMITED: "Too many requests. Try again later.",
+    };
+    return error instanceof ApiError && Object.hasOwn(messages, error.code)
+      ? messages[error.code] : "Could not reach the service. Try again.";
+  }
   const messages: Record<string, string> = {
     UNAUTHENTICATED: "انتهت الجلسة أو رمز الدخول غير صالح.",
     FORBIDDEN: "لا يملك هذا الحساب صلاحية تنفيذ الإجراء.",
@@ -155,4 +183,9 @@ export function money(piastres: number, language: "ar" | "en" = "ar") {
   return format.formatToParts(amount / 100n).map(part =>
     part.type === "fraction" ? fraction.format(amount % 100n) : part.value
   ).join("");
+}
+
+export function apiRoot() {
+  const tenant = window.location.pathname.match(/^\/r\/([a-z0-9-]+)\//);
+  return "/api/dinehub" + (tenant ? "/r/" + tenant[1] : "");
 }

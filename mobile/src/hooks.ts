@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
-import { message } from './api';
+import { ApiError, message } from './api';
 
 export function useRead<T>(load: (signal: AbortSignal) => Promise<T>, interval?: number) {
-  const [result, setResult] = useState<{ load: typeof load; data?: T; error?: string }>();
+  const [result, setResult] = useState<{ load: typeof load; data?: T; error?: string; code?: string }>();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   useEffect(() => {
@@ -16,7 +16,9 @@ export function useRead<T>(load: (signal: AbortSignal) => Promise<T>, interval?:
       load(current.signal).then(data => {
         if (!current.signal.aborted) setResult({ load, data });
       }).catch(error => {
-        if (!current.signal.aborted) setResult({ load, error: message(error) });
+        // The code travels with the message so a screen can show the offline
+        // state for NETWORK and the error state for anything else.
+        if (!current.signal.aborted) setResult({ load, error: message(error), code: error instanceof ApiError ? error.code : undefined });
       }).finally(() => {
         if (controller === current) controller = undefined;
       });
