@@ -82,3 +82,22 @@ for status in preparing ready; do
   request -H "Authorization: Bearer $customer" "$api/orders/$order_id" |
     python_in_api "import json, sys; o = json.load(sys.stdin); assert o['status'] == '$status', o['status']; print('guest sees', o['status'])"
 done
+
+if [[ ${1:-} == --marketplace ]]; then
+  request "$api/directory/restaurants" | python_in_api '
+import json, sys
+cards = json.load(sys.stdin)["items"]
+assert {c["slug"] for c in cards} == {"golden-jewel", "nile-table", "cedar-grill", "canal-cafe"}
+assert len(cards) == len({c["branchId"] for c in cards}) == 4
+assert all(c["name"]["ar"] and c["name"]["en"] for c in cards)
+'
+  request "$api/directory/restaurants?cuisine=cafe" | python_in_api '
+import json, sys
+assert [c["slug"] for c in json.load(sys.stdin)["items"]] == ["canal-cafe"]
+'
+  # The demo guest has no verified platform identity.
+  code=$(curl --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' \
+    -H "Authorization: Bearer $customer" "$api/me")
+  [[ $code == 401 ]] || { echo "Expected unverified demo account denial, got $code" >&2; exit 1; }
+  echo 'Marketplace directory, filters and account isolation passed.'
+fi

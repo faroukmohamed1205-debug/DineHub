@@ -1,0 +1,6 @@
+# Only used by scripts/demo.sh --marketplace.
+services:
+  api:
+    environment:
+      DINEHUB_DIRECTORY: "1"
+      DINEHUB_ACCOUNTS: "1"

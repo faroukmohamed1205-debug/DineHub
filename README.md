@@ -64,6 +64,37 @@ a release workflow on version tags.
 
 ## Run it locally
 
+### Local marketplace preview
+
+With Docker Desktop running, free ports 8000, 8080 and 3100 first.
+If a previous demo owns them, stop just that project, for example
+`docker compose --env-file scripts/demo.env -f docker-compose.yml -f docker-compose.demo.yml -p dinehub-demo stop`.
+Use `-p dinehub-release` instead for a demo previously started under that name.
+
+Run `bash scripts/demo.sh --marketplace` from the repository root in Git Bash.
+This uses the separate Compose project **dinehub-marketplace** with its own
+PostgreSQL volume and enables directory and account endpoints locally.
+Visit http://localhost:8080 for Golden Jewel, Nile Table, Cedar Grill and
+Canal Cafe. Prices, sample hours (06:00 to 06:00), contact information and
+placeholder image URLs are for simulation only. Never send money.
+Re-running preserves existing publication decisions and edited hours.
+
+Use http://localhost:3100/staff for staff workflows. The platform page at
+http://localhost:3100/platform still requires authorized access. Demo guest
+sessions are tenant-scoped. Unified history and favorites require verified
+identity and are unavailable with the demo guest. No production flags change.
+
+On a fresh preview, `bash scripts/demo-smoke.sh --marketplace` creates a
+test booking, records a cash deposit and exercises kitchen updates plus
+directory and access checks. The test occupies a quiet table, so running it
+again immediately can find no free quiet table. To stop without deleting data:
+
+```bash
+docker compose --env-file scripts/demo.env -f docker-compose.yml -f docker-compose.demo.yml -f docker-compose.marketplace.yml -p dinehub-marketplace stop
+```
+
+### Standard development stack
+
 ```bash
 cp .env.example .env          # fill in the secrets you need
 DEV_AUTH=1 docker compose up --build
