@@ -95,9 +95,14 @@ assert all(c["name"]["ar"] and c["name"]["en"] for c in cards)
 import json, sys
 assert [c["slug"] for c in json.load(sys.stdin)["items"]] == ["canal-cafe"]
 '
-  # The demo guest has no verified platform identity.
-  code=$(curl --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' \
-    -H "Authorization: Bearer $customer" "$api/me")
-  [[ $code == 401 ]] || { echo "Expected unverified demo account denial, got $code" >&2; exit 1; }
-  echo 'Marketplace directory, filters and account isolation passed.'
+  request -H "Authorization: Bearer $customer" "$api/me/bookings" |
+    python_in_api "import json,sys; assert any(r['id']=='$reservation' for r in json.load(sys.stdin)['items'])"
+  request -H "Authorization: Bearer $customer" "$api/me/favorites" |
+    python_in_api 'import json,sys; assert isinstance(json.load(sys.stdin)["items"], list)'
+  # A second tenant session must resolve to the same fictional account.
+  second=$(request -H 'Content-Type: application/json' --data '{"role":"customer"}' \
+    "${api%/v1}/r/canal-cafe/v1/dev/sessions" | field "['sessionToken']")
+  request -H "Authorization: Bearer $second" "${api%/v1}/r/canal-cafe/v1/me/bookings" |
+    python_in_api "import json,sys; assert any(r['id']=='$reservation' and r['slug']=='golden-jewel' for r in json.load(sys.stdin)['items'])"
+  echo 'Marketplace directory, filters, history and favorites passed.'
 fi

@@ -42,3 +42,6 @@ WITH fixtures(branch,slug,ar,city_ar,city,area,area_ar,area_en,cuisine,cuisine_a
 UPDATE branches SET service_hours=(
  SELECT jsonb_agg(jsonb_build_object('opensAt','06:00','closesAt','06:00')) FROM generate_series(1,7)
 ) WHERE id IN (SELECT branch_id FROM added) AND service_hours IS NULL;
+
+-- Explicit marker for the dedicated local volume. No customer data or credentials.
+CREATE TABLE IF NOT EXISTS public.dinehub_preview_marker (id integer PRIMARY KEY);

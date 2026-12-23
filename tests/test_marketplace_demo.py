@@ -35,3 +35,51 @@ async def test_demo_directory_is_repeatable_and_respects_unpublishing(client, mo
             assert await listings(db, "canal-cafe") == []
         finally:
             await transaction.rollback()
+
+
+@pytest.mark.asyncio
+async def test_preview_requires_opt_in_and_local_database(client, monkeypatch):
+    from backend import preview
+
+    monkeypatch.setenv("DEV_AUTH", "1")
+    monkeypatch.setenv("DINEHUB_LOCAL_PREVIEW", "1")
+    monkeypatch.setenv("DINEHUB_ENV", "production")
+    assert not preview.requested()
+    monkeypatch.setenv("DINEHUB_ENV", "local")
+    async with app.state.db.acquire() as db:
+        with pytest.raises(RuntimeError):
+            await preview.check_database(db)
+        transaction = db.transaction()
+        await transaction.start()
+        try:
+            await db.execute("CREATE TABLE public.dinehub_preview_marker (id integer PRIMARY KEY)")
+            await preview.check_database(db)
+            for key in ("DEV_AUTH", "DINEHUB_LOCAL_PREVIEW"):
+                monkeypatch.setenv(key, "0")
+                with pytest.raises(RuntimeError):
+                    await preview.check_database(db)
+                monkeypatch.setenv(key, "1")
+        finally:
+            await transaction.rollback()
+
+
+@pytest.mark.asyncio
+async def test_preview_admin_requires_local_marker_and_never_replaces_admin(client, monkeypatch):
+    import secrets
+
+    from backend import preview
+
+    monkeypatch.setenv("DEV_AUTH", "1")
+    monkeypatch.setenv("DINEHUB_LOCAL_PREVIEW", "1")
+    monkeypatch.setenv("DINEHUB_ENV", "local")
+    async with app.state.db.acquire() as db:
+        transaction = db.transaction()
+        await transaction.start()
+        try:
+            await db.execute("CREATE TABLE public.dinehub_preview_marker (id integer PRIMARY KEY)")
+            await preview.check_database(db)
+            await preview.initialize(db, preview.ADMIN_EMAIL, secrets.token_urlsafe(24))
+            with pytest.raises(RuntimeError, match="already exists"):
+                await preview.initialize(db, preview.ADMIN_EMAIL, secrets.token_urlsafe(24))
+        finally:
+            await transaction.rollback()

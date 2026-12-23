@@ -4,3 +4,4 @@ services:
     environment:
       DINEHUB_DIRECTORY: "1"
       DINEHUB_ACCOUNTS: "1"
+      DINEHUB_LOCAL_PREVIEW: "1"

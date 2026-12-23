@@ -80,9 +80,15 @@ placeholder image URLs are for simulation only. Never send money.
 Re-running preserves existing publication decisions and edited hours.
 
 Use http://localhost:3100/staff for staff workflows. The platform page at
-http://localhost:3100/platform still requires authorized access. Demo guest
-sessions are tenant-scoped. Unified history and favorites require verified
-identity and are unavailable with the demo guest. No production flags change.
+http://localhost:3100/platform requires an administrator. On the first run,
+use `bash scripts/demo-admin.sh` in Git Bash and choose a unique local password
+(16–256 characters). Use `admin@dinehub.invalid` and this password to sign in.
+The command refuses to overwrite an existing administrator.
+
+On customer sign-in, the isolated preview simulates verification for one
+fictional phone shared by all demo users. Try saving a restaurant, booking a
+table and reopening favorites and bookings. Never use real personal data.
+The standard demo guest remains tenant-scoped. No SMS or real payments.
 
 On a fresh preview, `bash scripts/demo-smoke.sh --marketplace` creates a
 test booking, records a cash deposit and exercises kitchen updates plus
