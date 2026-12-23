@@ -59,6 +59,14 @@ printf 'Held reservation %s.\n' "$reservation"
 payment=$(post "reservations/$reservation/payments" '{"purpose":"deposit","method":"cash"}' "$reception")
 printf '%s' "$payment" | python_in_api "import json, sys; p = json.load(sys.stdin); assert p['status'] == 'paid' and p['method'] == 'cash'; print('Cash deposit recorded:', p['amountPiastres'], 'piastres')"
 
+# Menu images must work from the web origin, including without Caddy.
+web_origin="http://localhost:${DEMO_STAFF_PORT:-3100}"
+photo=$(request "$api/branches/$branch/menu" | python_in_api 'import json, sys; print(next(row["imageUrl"] for row in json.load(sys.stdin)["items"] if (row.get("imageUrl") or "").startswith("/assets/")))')
+for asset in /assets/golden-jewel.svg "$photo"; do
+  mime=$(request -o /dev/null -w '%{content_type}' "$web_origin$asset")
+  [[ "$mime" == image/* ]] || { echo "Expected image at $asset, got $mime" >&2; exit 1; }
+done
+
 item=$(request "$api/branches/$branch/menu" | field "['items'][0]['id']")
 order=$(post "reservations/$reservation/orders" "{\"items\":[{\"menuItemId\":\"$item\",\"quantity\":2}]}" "$customer")
 order_id=$(printf '%s' "$order" | field "['id']")
