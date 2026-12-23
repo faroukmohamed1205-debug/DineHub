@@ -5,6 +5,7 @@
  * `npm run test:marketplace` runs this file through the TypeScript compiler that
  * the app already installs, with the native renderer stood in for.
  */
+import './dining.test';
 import './favorites-store.test';
 import './cart.test';
 import './reservations.test';

@@ -1,3 +1,4 @@
+import { VenuePick } from '../DiningPicks';
 import { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { list, type DirectoryRestaurant, type DirectoryTag, type Reservation } from '../../api';
@@ -259,6 +260,10 @@ export function HomeScreen({ token, nav }: { token?: string; nav: MarketplaceNav
         </MRow>
       </View>
 
+      {directory && !source.error ? (
+        <VenuePick visible={visible} all={cards} favorite={id => favorites.has(id)}
+          open={card => nav.openRestaurant({ restaurantId: card.restaurantId, slug: card.slug ?? undefined })} />
+      ) : null}
       {token && bookingsOn && unified ? (
         <MCard>
           <T tone="heading">{t('home.upcoming')}</T>

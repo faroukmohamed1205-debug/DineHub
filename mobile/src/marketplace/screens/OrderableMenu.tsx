@@ -1,3 +1,4 @@
+import { DishPicks } from '../DiningPicks';
 import { randomUUID } from 'expo-crypto';
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Image, View } from 'react-native';
@@ -389,6 +390,7 @@ export function OrderableMenu({
       <T tone="title">{t('restaurant.menu')}</T>
       <T tone="caption" muted>{branchName}</T>
 
+      {!incomplete && visible.length > 0 ? <DishPicks key={activeKey} dishes={visible} choose={openSheet} /> : null}
       {moodFilter && tagged ? (
         <MCard>
           <T tone="heading">{menuText('mood.filter', language)}</T>
