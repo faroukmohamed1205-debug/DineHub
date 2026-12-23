@@ -1,5 +1,5 @@
 import { ApiError, type DirectoryHours, type DirectoryRestaurant, type DirectoryTag } from '../../api';
-import { readAreas, readDirectory, readDirectoryDetail, readDirectoryPage } from '../catalog';
+import { cardFromListing, readAreas, readDirectory, readDirectoryDetail, readDirectoryPage } from '../catalog';
 import { assert, deepEqual, equal, fail, failure, test } from './harness';
 import { jsonReply, stubFetch, type Call } from './stub-fetch';
 
@@ -121,4 +121,14 @@ test('the area and cuisine tags come from the public tag routes', async () => {
   if (!first) fail('the app did not call the tag route');
   assert(first.url.startsWith(ORIGIN + '/v1/directory/areas'), 'GET /v1/directory/areas');
   equal(first.headers.Authorization, undefined, 'public');
+});
+
+test('preview cards use monograms without replacing real restaurant imagery', () => {
+  const preview = cardFromListing({
+    ...GOLDEN, logoUrl: 'https://demo.invalid/logo', coverUrl: 'https://demo.invalid/cover',
+  });
+  equal(preview.logoUrl, null);
+  equal(preview.coverUrl, null);
+  equal(cardFromListing(GOLDEN).logoUrl, GOLDEN.logoUrl);
+  equal(cardFromListing(GOLDEN).coverUrl, GOLDEN.coverUrl);
 });

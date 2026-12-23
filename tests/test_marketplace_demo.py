@@ -78,6 +78,12 @@ async def test_preview_admin_requires_local_marker_and_never_replaces_admin(clie
         try:
             await db.execute("CREATE TABLE public.dinehub_preview_marker (id integer PRIMARY KEY)")
             await preview.check_database(db)
+            # Bootstrap targets an empty installation. Shadow the shared table
+            # for this connection only, even if another test created an admin.
+            await db.execute("""
+                CREATE TEMP TABLE platform_admins
+                (LIKE public.platform_admins INCLUDING ALL) ON COMMIT DROP
+            """)
             await preview.initialize(db, preview.ADMIN_EMAIL, secrets.token_urlsafe(24))
             with pytest.raises(RuntimeError, match="already exists"):
                 await preview.initialize(db, preview.ADMIN_EMAIL, secrets.token_urlsafe(24))
