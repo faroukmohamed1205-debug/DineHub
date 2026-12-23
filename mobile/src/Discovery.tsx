@@ -37,15 +37,16 @@ export function Branches({ restaurant, choose }: { restaurant: Restaurant; choos
   </>;
 }
 export function Tables({ branch, initial, choose }: { branch: Branch; initial?: Search; choose: (table: Table, search: Search) => void }) {
-  const { t } = useGuestCopy();
+  const { t, en, slot } = useGuestCopy();
   const [search, setSearch] = useState<Search | undefined>(initial);
-  const { en, slot } = useGuestCopy();
-  if (!search) return <Card><BookingTimes branch={branch} initial={initial} select={setSearch} /></Card>;
+  const [editing, setEditing] = useState(!initial);
+  if (editing || !search) return <Card><BookingTimes branch={branch} initial={search}
+    select={next => { setSearch(next); setEditing(false); }} /></Card>;
   return <>
     <Copy tone="title">{branch.name}</Copy>
     <Card>
       <Copy>{slot(search.slot, branch.timeZone)} · {search.partySize}</Copy>
-      <Button label={en ? 'Change time or group size' : 'غيّر الميعاد أو عدد الأشخاص'} secondary onPress={() => setSearch(undefined)} />
+      <Button label={en ? 'Change time or group size' : 'غيّر الميعاد أو عدد الأشخاص'} secondary onPress={() => setEditing(true)} />
       <Copy tone="heading">{t('تحب تقعد في جو إيه؟')}</Copy>
       <Row>
         <Button label={t('الكل')} selected={!search.mood} onPress={() => setSearch({ ...search, mood: undefined })} secondary />

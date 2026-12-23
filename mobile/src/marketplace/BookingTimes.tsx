@@ -21,6 +21,7 @@ export function BookingTimes({ branch, initial, select }: {
   const [week, setWeek] = useState(start.slice(0, 10));
   const [clock, setClock] = useState(start.slice(11));
   const [party, setParty] = useState(String(initial?.partySize ?? 2));
+  const [mood, setMood] = useState(initial?.mood);
   const [dirty, setDirty] = useState(false);
   const size = Number(digits(party).trim());
   const valid = Number.isInteger(size) && size > 0 && size <= 32767 && !!clockText(clock);
@@ -30,14 +31,14 @@ export function BookingTimes({ branch, initial, select }: {
     const options = slotsNear(day, clock, zone, duration, Date.now());
     return Promise.all(options.map(async ({ label, slot }) => {
       try {
-        const tables = await readAvailability(branch, slot, size, undefined, signal);
+        const tables = await readAvailability(branch, slot, size, mood, signal);
         return { label, slot, count: tables.length };
       } catch (err) {
         const closed = err instanceof ApiError && ['OUTSIDE_SERVICE_HOURS', 'SLOT_UNAVAILABLE'].includes(err.code);
         return { label, slot, count: closed ? 0 : null };
       }
     }));
-  }, [branch, clock, day, dirty, duration, size, valid, zone]);
+  }, [branch, clock, day, dirty, duration, mood, size, valid, zone]);
   const times = useRead(load, 60000);
   const free = times.data?.filter(row => row.count && Date.parse(row.slot.startAt) > Date.now());
   const failed = times.error || times.data?.some(row => row.count === null);
@@ -58,6 +59,8 @@ export function BookingTimes({ branch, initial, select }: {
         {days.filter(date => date >= today).map(date =>
           <MChip key={date} label={dayName(date)} selected={date === day} onPress={() => setDay(date)} />)}
       </ScrollView>
+      {mood && <MButton variant="ghost" label={ar ? 'إلغاء فلتر القعدة وعرض كل الترابيزات' : 'Clear seating filter and show all tables'}
+        onPress={() => setMood(undefined)} />}
       <Field label={t('explore.partySize')} value={party} keyboardType="number-pad"
         onChangeText={value => { setParty(value); setDirty(true); }} />
       <MRow style={{ flexWrap: 'wrap' }}>
@@ -84,7 +87,7 @@ export function BookingTimes({ branch, initial, select }: {
           {free?.map(({ label, slot }) => <MButton key={label} label={numerals(label)}
             onPress={() => {
               if (Date.parse(slot.startAt) <= Date.now()) { times.refresh(); return; }
-              select({ slot, partySize: size });
+              select({ slot, partySize: size, mood });
             }} />)}
         </MRow>
       </>}
