@@ -20,9 +20,10 @@ export const TABS: { tab: Tab; labelKey: string }[] = [
  * opened from the directory keeps its slug, and a restaurant opened from the
  * single-restaurant catalog keeps its id.
  */
-export type RestaurantRef =
+export type RestaurantRef = { search?: Search } & (
   | { restaurantId: string; slug?: string }
-  | { slug: string; restaurantId?: string };
+  | { slug: string; restaurantId?: string }
+);
 
 export type MarketplaceNav = {
   openExplore: (options?: { query?: string; mood?: Mood }) => void;
