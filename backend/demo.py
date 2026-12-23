@@ -5,6 +5,7 @@ from fastapi import APIRouter, Request
 
 from .core import ContractRoute, forbidden
 from .models import Input
+from . import preview
 from .reservations import issue_session
 
 router = APIRouter(prefix="/v1/dev", route_class=ContractRoute)
@@ -32,9 +33,15 @@ async def create_demo_session(body: DemoIdentity, request: Request):
     if body.role == "customer":
         if body.branchId is not None:
             forbidden()
+        # Only the isolated preview simulates verification of a fixed fictional
+        # number. The caller never supplies an identity or verification flag.
+        synthetic = preview.requested()
+        if synthetic:
+            async with request.state.repo.scoped() as db:
+                await preview.check_database(db)
         return await issue_session(request, {
-            "kind": "customer", "phone_number": DEMO_PHONE, "phone_number_verified": True,
-        }, None)
+            "kind": "customer", "phone_number": preview.PREVIEW_PHONE if synthetic else DEMO_PHONE, "phone_number_verified": True,
+        }, None, identity_verified=synthetic)
 
     branch_id = body.branchId
     if branch_id is None:

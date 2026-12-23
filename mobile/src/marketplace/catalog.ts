@@ -166,8 +166,9 @@ export function cardFromListing(listing: DirectoryRestaurant): RestaurantCardMod
     city: listing.city,
     cuisine: listing.cuisine,
     priceRange: listing.priceRange,
-    logoUrl: listing.logoUrl,
-    coverUrl: listing.coverUrl,
+    // Preview profiles have no hosted imagery. Use the card's built-in monogram.
+    logoUrl: listing.logoUrl === 'https://demo.invalid/logo' ? null : listing.logoUrl,
+    coverUrl: listing.coverUrl === 'https://demo.invalid/cover' ? null : listing.coverUrl,
     openNow: listing.openNow,
     available: listing.available,
     depositPiastres: listing.depositPiastres,

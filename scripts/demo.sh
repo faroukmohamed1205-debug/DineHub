@@ -28,7 +28,15 @@ wait_for_http() {
 
 demo_compose up -d --build
 wait_for_http "$api/health"
+if [[ ${1:-} == --marketplace ]]; then
+  demo_compose exec -T postgres psql -X -1 -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f - < db/demo-marketplace.sql
+fi
 demo_compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub < db/demo.sql
 wait_for_http "$staff"
 wait_for_http "$customer"
 printf '\nAPI: %s\nStaff web: %s\nExpo web: %s\n' "$api" "$staff" "$customer"
+if [[ ${1:-} == --marketplace ]]; then
+  printf 'Marketplace demo only. Never transfer money.\nStaff: %s/staff\nPlatform: %s/platform\n' "$staff" "$staff"
+  curl --fail --silent --show-error "$api/v1/directory/restaurants" |
+    demo_compose exec -T api python -c 'import sys, json; print("Published restaurants:", json.load(sys.stdin)["total"])'
+fi
