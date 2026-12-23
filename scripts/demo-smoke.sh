@@ -61,7 +61,7 @@ printf '%s' "$payment" | python_in_api "import json, sys; p = json.load(sys.stdi
 
 # Menu images must work from the web origin, including without Caddy.
 web_origin="http://localhost:${DEMO_STAFF_PORT:-3100}"
-photo=$(request "$api/branches/$branch/menu" | python_in_api 'import json, sys; print(next(row["imageUrl"] for row in json.load(sys.stdin)["items"] if (row.get("imageUrl") or "").startswith("/assets/")))')
+photo=$(request "$api/branches/$branch/menu" | python_in_api 'import json, sys; print(next(row["imageUrl"] for row in json.load(sys.stdin)["items"] if (row.get("imageUrl") or "").endswith("/menu/golden-jewel-mixed-grill.svg")))')
 for asset in /assets/golden-jewel.svg "$photo"; do
   mime=$(request -o /dev/null -w '%{content_type}' "$web_origin$asset")
   [[ "$mime" == image/* ]] || { echo "Expected image at $asset, got $mime" >&2; exit 1; }
