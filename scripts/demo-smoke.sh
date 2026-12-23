@@ -82,3 +82,27 @@ for status in preparing ready; do
   request -H "Authorization: Bearer $customer" "$api/orders/$order_id" |
     python_in_api "import json, sys; o = json.load(sys.stdin); assert o['status'] == '$status', o['status']; print('guest sees', o['status'])"
 done
+
+if [[ ${1:-} == --marketplace ]]; then
+  request "$api/directory/restaurants" | python_in_api '
+import json, sys
+cards = json.load(sys.stdin)["items"]
+assert {c["slug"] for c in cards} == {"golden-jewel", "nile-table", "cedar-grill", "canal-cafe"}
+assert len(cards) == len({c["branchId"] for c in cards}) == 4
+assert all(c["name"]["ar"] and c["name"]["en"] for c in cards)
+'
+  request "$api/directory/restaurants?cuisine=cafe" | python_in_api '
+import json, sys
+assert [c["slug"] for c in json.load(sys.stdin)["items"]] == ["canal-cafe"]
+'
+  request -H "Authorization: Bearer $customer" "$api/me/bookings" |
+    python_in_api "import json,sys; assert any(r['id']=='$reservation' for r in json.load(sys.stdin)['items'])"
+  request -H "Authorization: Bearer $customer" "$api/me/favorites" |
+    python_in_api 'import json,sys; assert isinstance(json.load(sys.stdin)["items"], list)'
+  # A second tenant session must resolve to the same fictional account.
+  second=$(request -H 'Content-Type: application/json' --data '{"role":"customer"}' \
+    "${api%/v1}/r/canal-cafe/v1/dev/sessions" | field "['sessionToken']")
+  request -H "Authorization: Bearer $second" "${api%/v1}/r/canal-cafe/v1/me/bookings" |
+    python_in_api "import json,sys; assert any(r['id']=='$reservation' and r['slug']=='golden-jewel' for r in json.load(sys.stdin)['items'])"
+  echo 'Marketplace directory, filters, history and favorites passed.'
+fi
