@@ -127,8 +127,8 @@ test('preview cards use monograms without replacing real restaurant imagery', ()
   const preview = cardFromListing({
     ...GOLDEN, logoUrl: 'https://demo.invalid/logo', coverUrl: 'https://demo.invalid/cover',
   });
-  equal(preview.logoUrl, null);
-  equal(preview.coverUrl, null);
-  equal(cardFromListing(GOLDEN).logoUrl, GOLDEN.logoUrl);
-  equal(cardFromListing(GOLDEN).coverUrl, GOLDEN.coverUrl);
+  equal(preview.logoUrl, null, 'use the preview monogram');
+  equal(preview.coverUrl, null, 'omit the preview cover');
+  equal(cardFromListing(GOLDEN).logoUrl, GOLDEN.logoUrl, 'keep hosted logo');
+  equal(cardFromListing(GOLDEN).coverUrl, GOLDEN.coverUrl, 'keep hosted cover');
 });
