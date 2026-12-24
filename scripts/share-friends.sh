@@ -8,15 +8,17 @@ case "${1:-}" in
   --check) project=dinehub-demo ;;
   *) echo "Use --check for CI, or --share to start a temporary link for synthetic testing." >&2; exit 2 ;;
 esac
-export MSYS_NO_PATHCONV=1
+# Keep Git Bash path conversion changes local to Docker, not curl.
+docker() { MSYS_NO_PATHCONV=1 command docker "$@"; }
+source scripts/preview-http.sh
 api=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=api)
 [[ -n "$api" ]] || { echo 'Start the marketplace first: bash scripts/demo.sh --marketplace' >&2; exit 1; }
 network=${project}_default
 docker network inspect "$network" >/dev/null
 docker build --build-arg PREVIEW_HOST=same-origin -t dinehub-friends-local -f mobile/Preview.Dockerfile mobile
-password=$(openssl rand -hex 16)
+password=$(openssl rand -hex 16 | tr -d '\r')
 hash=$(docker run --rm dinehub-friends-local caddy hash-password --plaintext "$password" | tr -d '\r')
-gate=$(docker run --rm -d --network "$network" -p 127.0.0.1::8088 -e PREVIEW_HOST=http://:8088 -e PREVIEW_HASH="$hash" dinehub-friends-local)
+gate=$(docker run --rm -d --network "$network" -p 127.0.0.1::8088 -e PREVIEW_HOST=http://:8088 -e PREVIEW_HASH="$hash" dinehub-friends-local | tr -d '\r')
 tunnel="dinehub-quick-${gate:0:12}"
 cleanup() {
   docker stop -t 2 "$tunnel" >/dev/null 2>&1 || true
@@ -25,17 +27,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 origin="http://$(docker port "$gate" 8088/tcp | head -1 | tr -d '\r')"
-status() { curl --max-time 10 -sS -o /dev/null -w '%{http_code}' "$@"; }
+echo "Checking the local customer gateway at $origin"
 for i in {1..30}; do
-  if curl -s -o /dev/null "$origin/"; then break; fi
+  if status "$origin/" >/dev/null 2>&1; then break; fi
   sleep 1
 done
-expect() {
-  local want=$1 actual
-  shift
-  actual=$(status "$@")
-  [[ "$actual" = "$want" ]] || { echo "Preview check failed: expected $want, got $actual" >&2; exit 1; }
-}
 expect 401 "$origin/"
 expect 401 "$origin/v1/restaurants"
 expect 200 -u "guest:$password" "$origin/"
