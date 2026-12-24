@@ -1,4 +1,4 @@
-import { AssetImage } from '../AssetImage';
+import { DishPhoto } from '../DishPhoto';
 import { DishPicks } from '../DiningPicks';
 import { randomUUID } from 'expo-crypto';
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
@@ -62,13 +62,7 @@ const DishCard = memo(function DishCard({
   const soldOut = isSoldOut(dish);
   return (
     <MCard>
-      {dish.imageUrl ? (
-        <AssetImage
-          accessibilityLabel={name}
-          uri={dish.imageUrl}
-          style={{ height: 120, borderRadius: radius, resizeMode: 'cover' }}
-        />
-      ) : null}
+      <DishPhoto item={dish} en={language === 'en'} radius={radius} />
       <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <T tone="heading" style={{ flexShrink: 1 }}>{name}</T>
         <T>{money(dish.pricePiastres, language)}</T>
