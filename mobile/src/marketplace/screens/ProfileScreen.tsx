@@ -1,3 +1,4 @@
+import { EmailMember, useMember } from '../../EmailMember';
 import { View } from 'react-native';
 import type { Session } from '../../api';
 import type { ThemePreference } from '../../design';
@@ -34,6 +35,7 @@ export function ProfileScreen({ session, nav }: { session?: Session; nav: Market
   const { app, ready, modePreference, setModePreference, language, setLanguage } = useMarketplace();
   const { t } = useCopy();
   const { account, features, checking } = useCapabilities();
+  const { member } = useMember();
   const sessionPhone = session && session.principal.type === 'customer' ? session.principal.phone : undefined;
   const phone = account?.phone ?? sessionPhone;
 
@@ -41,6 +43,7 @@ export function ProfileScreen({ session, nav }: { session?: Session; nav: Market
     <View style={{ gap: app.spacing.lg }}>
       <T tone="title">{t('nav.profile')}</T>
 
+      {member && <EmailMember />}
       <MCard>
         <T tone="heading">{t('profile.customer')}</T>
         {checking ? <T tone="caption" muted>{t('state.checkingBody')}</T> : null}
@@ -55,7 +58,7 @@ export function ProfileScreen({ session, nav }: { session?: Session; nav: Market
             <T tone="caption" muted>{t('profile.phone')}</T>
             <T>{'\u2066' + phone + '\u2069'}</T>
           </>
-        ) : !checking ? (
+        ) : !checking && !member ? (
           <>
             <T tone="caption" muted>{t('profile.signedOut')}</T>
             <T tone="caption" muted>{t('profile.signInPrompt')}</T>

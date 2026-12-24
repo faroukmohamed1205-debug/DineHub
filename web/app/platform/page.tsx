@@ -253,6 +253,24 @@ function Workspace({
     [dirty, mark] = useState(false);
   const call = <T,>(path: string, body?: object, method?: string) =>
     request<T>(slug, path, accessToken, body, method);
+  const [members, setMembers] = useState<{total: number; recent: number; latest: string | null}>();
+  useEffect(() => {
+    if (publishing) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const data = await request<{members: {total: number; recent: number; latest: string | null}}>(slug, root, accessToken);
+        if (active) setMembers(data.members);
+      } catch {
+        if (active) setMembers(undefined);
+      } finally {
+        if (active) timer = setTimeout(refresh, 15000);
+      }
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [accessToken, slug, publishing]);
   const states: Record<string, string> = {
     draft: t("مسودة", "Draft"),
     pending_review: t("قيد المراجعة", "Pending review"),
@@ -405,6 +423,14 @@ function Workspace({
         </p>
       )}
       {busy && <p role="status">{t("جارٍ التنفيذ…", "Working…")}</p>}
+      {!publishing && <section className="panel space-y-2">
+        <h2 className="text-lg font-bold">{t("حسابات العملاء بالبريد الإلكتروني", "Customer email accounts")}</h2>
+        {members ? <div className="grid gap-3 sm:grid-cols-3">
+          <p>{t("إجمالي الحسابات", "Total accounts")} <strong>{members.total}</strong></p>
+          <p>{t("جديد خلال ٢٤ ساعة", "New in 24 hours")} <strong>{members.recent}</strong></p>
+          <p>{t("آخر تسجيل بتوقيت القاهرة", "Last signup in Cairo time")} <bdi>{members.latest ? new Date(members.latest).toLocaleString(t("ar-EG", "en-GB"), { timeZone: "Africa/Cairo" }) : "—"}</bdi></p>
+        </div> : <p>{t("في انتظار بيانات التسجيل", "Waiting for registration data")}</p>}
+      </section>}
       <div className="grid items-start gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <aside className="panel space-y-4">
           <h2 className="text-lg font-bold">

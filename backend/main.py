@@ -21,7 +21,7 @@ from .authorization import AuthorizationMiddleware, load_enforcer
 from .config import is_production
 from .directory import listings, router as directory_router
 from .core import Problem, error_response, log
-from . import accounts
+from . import accounts, email_members
 from .middleware import TenantMiddleware
 from .onboarding import router as onboarding_router
 from .receipt_retention import retention_days
@@ -76,7 +76,7 @@ def create_app(*, dev_auth: bool = False) -> FastAPI:
         lifespan=lifespan, redirect_slashes=False, docs_url=None, redoc_url=None, openapi_url=None,
     )
     for router in (
-        accounts.router,
+        accounts.router, email_members.router,
         reservations.router, orders.router, payments.router, transfers.router, theme.router,
         auth.router, platform_api.router, websocket.router, dashboard.router,
     ):
