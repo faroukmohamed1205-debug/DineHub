@@ -1,7 +1,8 @@
+import { AssetImage } from '../AssetImage';
 import { DishPicks } from '../DiningPicks';
 import { randomUUID } from 'expo-crypto';
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Image, View } from 'react-native';
+import { View } from 'react-native';
 import { ApiError, money, moods, type MarketplaceBooking, type Mood } from '../../api';
 import type { Language } from '../../theme';
 import { readBookings } from '../accounts';
@@ -62,9 +63,9 @@ const DishCard = memo(function DishCard({
   return (
     <MCard>
       {dish.imageUrl ? (
-        <Image
+        <AssetImage
           accessibilityLabel={name}
-          source={{ uri: dish.imageUrl }}
+          uri={dish.imageUrl}
           style={{ height: 120, borderRadius: radius, resizeMode: 'cover' }}
         />
       ) : null}

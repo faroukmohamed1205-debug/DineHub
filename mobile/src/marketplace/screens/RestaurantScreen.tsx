@@ -1,7 +1,7 @@
+import { AssetImage } from '../AssetImage';
 import { useCallback, useMemo, useState } from 'react';
-import { Image, Linking, View } from 'react-native';
+import { Linking, View } from 'react-native';
 import {
-  digits,
   menuCopy,
   money,
   type Bilingual,
@@ -9,29 +9,23 @@ import {
   type DirectoryHours,
   type DirectoryRating,
   type DirectoryRestaurant,
-  type Slot,
-  type Table,
 } from '../../api';
 import { useRead } from '../../hooks';
 import {
   WEEKDAYS,
-  formatLocalDateTime,
   hoursLabel,
-  nextSlot,
   pick,
-  readAvailability,
   readBranch,
   readCatalog,
   readDirectoryDetail,
   readMenu,
-  slotFromLocal,
   weekdayIndex,
   type CatalogEntry,
 } from '../catalog';
 import { useCapabilities } from '../capabilities';
 import { useCopy } from '../copy';
 import { useFavorites } from '../favorites';
-import { Field } from '../Field';
+import { BookingTimes } from '../BookingTimes';
 import { enabled } from '../flags';
 import { MBadge, MButton, MCard, MChip, MEmpty, MError, MLoading, MOffline, MPriceRange, MRow, MRating, MSection, T } from '../kit';
 import { menuText } from '../menu-copy';
@@ -40,7 +34,7 @@ import { useMarketplace } from '../provider';
 
 const NO_ENTRIES: CatalogEntry[] = [];
 const NO_BRANCHES: Branch[] = [];
-const NO_TABLES: Table[] = [];
+
 
 /**
  * The restaurant profile.
@@ -71,7 +65,7 @@ const NO_TABLES: Table[] = [];
  */
 export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: MarketplaceNav }) {
   const { app, language } = useMarketplace();
-  const { t, numerals, formatDate, formatTime } = useCopy();
+  const { t } = useCopy();
   const { features } = useCapabilities();
   const favorites = useFavorites();
   const directory = enabled(features, 'directory');
@@ -107,34 +101,6 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
 
   const [chosenBranchId, setChosenBranchId] = useState<string>();
   const selected = branches.find(candidate => candidate.id === chosenBranchId) ?? branches[0];
-
-  const [when, setWhen] = useState(() => formatLocalDateTime(nextSlot().startAt));
-  const [party, setParty] = useState('2');
-  const [applied, setApplied] = useState<{ slot: Slot; partySize: number }>(() => ({ slot: nextSlot(), partySize: 2 }));
-  const [invalid, setInvalid] = useState<string>();
-
-  const apply = () => {
-    const next = slotFromLocal(when);
-    const size = Number(digits(party).trim());
-    if (!next || Date.parse(next.startAt) <= Date.now()) {
-      setInvalid('explore.invalidWhen');
-      return;
-    }
-    if (!Number.isInteger(size) || size < 1 || size > 32767) {
-      setInvalid('explore.invalidParty');
-      return;
-    }
-    setInvalid(undefined);
-    setApplied({ slot: next, partySize: size });
-  };
-
-  const availabilityLoad = useCallback(
-    (signal: AbortSignal) => (selected
-      ? readAvailability(selected, applied.slot, applied.partySize, undefined, signal)
-      : Promise.resolve(NO_TABLES)),
-    [selected, applied],
-  );
-  const availability = useRead(availabilityLoad, 30000);
 
   const menuLoad = useCallback(
     (signal: AbortSignal) => (selected ? readMenu(selected.id, signal) : Promise.resolve([])),
@@ -182,9 +148,9 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
     <View style={{ gap: app.spacing.lg }}>
       <MCard>
         {detail.data?.coverUrl ? (
-          <Image
+          <AssetImage
             accessibilityLabel={title}
-            source={{ uri: detail.data.coverUrl }}
+            uri={detail.data.coverUrl}
             style={{ height: 140, borderRadius: app.radius.lg, resizeMode: 'cover', backgroundColor: app.colors.surfaceAlt }}
           />
         ) : (
@@ -207,9 +173,9 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
         <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <MRow style={{ flexShrink: 1 }}>
             {detail.data?.logoUrl ? (
-              <Image
+              <AssetImage
                 accessibilityLabel={title}
-                source={{ uri: detail.data.logoUrl }}
+                uri={detail.data.logoUrl}
                 style={{ width: 48, height: 48, borderRadius: 24, resizeMode: 'contain' }}
               />
             ) : null}
@@ -299,48 +265,7 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
 
       <MCard>
         <T tone="heading">{t('restaurant.tables')}</T>
-        <T tone="caption" muted>{t('restaurant.pickSlot')}</T>
-        <MRow style={{ flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <Field
-            label={t('explore.partySize')}
-            value={party}
-            onChangeText={setParty}
-            keyboardType="number-pad"
-            placeholder={t('explore.partyHint')}
-          />
-          <Field
-            label={t('explore.date') + ' / ' + t('explore.time')}
-            value={when}
-            onChangeText={setWhen}
-            autoCapitalize="none"
-            placeholder={t('explore.whenHint')}
-          />
-        </MRow>
-        {invalid ? <T tone="caption" color={app.colors.danger}>{t(invalid)}</T> : null}
-        <MRow style={{ flexWrap: 'wrap' }}>
-          <MChip label={t('explore.apply')} selected onPress={apply} />
-        </MRow>
-        <T tone="caption" muted>
-          {formatDate(applied.slot.startAt, timeZone ?? undefined) + ' \u00b7 ' + formatTime(applied.slot.startAt, timeZone ?? undefined)}
-        </T>
-
-        {!availability.data && !availability.error ? <MLoading /> : null}
-        {availability.error ? <T tone="caption" muted>{t('card.availabilityUnknown')}</T> : null}
-        {availability.data && availability.data.length === 0 ? (
-          <T tone="caption" muted>{t('restaurant.noTables')}</T>
-        ) : null}
-        {availability.data && availability.data.length > 0 ? (
-          <MRow style={{ flexWrap: 'wrap' }}>
-            {availability.data.map(table => (
-              <MChip key={table.id} label={table.label + ' \u00b7 ' + numerals(table.capacity)} />
-            ))}
-          </MRow>
-        ) : null}
-
-        <MButton
-          label={t('restaurant.reserve')}
-          onPress={() => nav.reserve(selected, { slot: applied.slot, partySize: applied.partySize })}
-        />
+        <BookingTimes key={selected.id} branch={selected} initial={target.search} select={search => nav.reserve(selected, search)} />
         <MButton
           label={t('restaurant.viewMenu')}
           variant="secondary"

@@ -1,7 +1,8 @@
+import { AssetImage } from './marketplace/AssetImage';
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AppState, BackHandler, Image, Platform, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Platform, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, deadline, list, request, type Branch, type Mood, type Reservation, type Session, type Table } from './api';
 import { Detail, Tables, type Search } from './Discovery';
@@ -478,7 +479,7 @@ function CustomerApp({target, changeTenant}: {target?:RestaurantRef; changeTenan
           <View style={styles.frame}>
             <View style={styles.header}>
               <View style={styles.brand}>
-                {app.logoUrl ? <Image accessibilityLabel={appName} source={{ uri: app.logoUrl }} style={styles.logo} /> : null}
+                {app.logoUrl ? <AssetImage accessibilityLabel={appName} uri={app.logoUrl} style={styles.logo} /> : null}
                 <T tone="title" numberOfLines={1}>{appName}</T>
               </View>
               <View style={styles.actions}>

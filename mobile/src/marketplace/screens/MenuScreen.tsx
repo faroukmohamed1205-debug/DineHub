@@ -1,5 +1,6 @@
+import { AssetImage } from '../AssetImage';
 import { useCallback, useMemo } from 'react';
-import { Image, View } from 'react-native';
+import { View } from 'react-native';
 import { menuCopy, money, type MenuItem } from '../../api';
 import { useRead } from '../../hooks';
 import { readMenu } from '../catalog';
@@ -57,9 +58,9 @@ export function MenuScreen({
     return (
       <MCard>
         {item.imageUrl ? (
-          <Image
+          <AssetImage
             accessibilityLabel={item.name}
-            source={{ uri: item.imageUrl }}
+            uri={item.imageUrl}
             style={{ height: 120, borderRadius: app.radius.lg, resizeMode: 'cover' }}
           />
         ) : null}
