@@ -10,7 +10,7 @@
     }
     @read {
         method GET HEAD
-        path_regexp menu ^(/r/[a-z0-9-]+)?/(assets/[a-zA-Z0-9_./-]+|v1/(theme|directory/(restaurants(/[a-z0-9-]+)?|areas|cuisines)|restaurants(/[a-f0-9-]+/branches)?|branches/[a-f0-9-]+/(menu|availability)))$
+        path_regexp menu ^(/r/[a-z0-9-]+)?/(assets/[a-zA-Z0-9_-]+\.(svg|png|jpe?g|webp)|v1/(theme|directory/(restaurants(/[a-z0-9-]+)?|areas|cuisines)|restaurants(/[a-f0-9-]+/branches)?|branches/[a-f0-9-]+/(menu|availability)))$
     }
     @members {
         method POST
