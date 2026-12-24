@@ -15,12 +15,15 @@ test('all 139 Golden Jewel menu entries render an offline illustration', () => {
   equal(names.length, 139, 'catalog size');
   equal(new Set(names.map(foodSection)).size, 17, 'all categories');
   for (const name of [...names, 'Mint tea', 'New special']) {
+    equal(/[()']/.test(illustration(name)), false, 'CSS-safe image');
+    equal(decodeURIComponent(illustration(name)).includes('width="460" height="250"'), true, 'intrinsic size');
     equal(decodeURIComponent(illustration(name)).endsWith('</svg>'), true, name);
   }
 });
 test('demo logos resolve, custom branding wins, and dark mode is reversible', () => {
   const marks = ['golden-jewel','canal-cafe','cedar-grill','nile-table'].map(slug =>
     assetUrl(brandLogo(slug,'https://demo.invalid/logo') ?? '', 'https://example.org'));
+  equal(marks.every(path => path?.startsWith('/brands/')), true, 'bundled logos');
   equal(marks.every(Boolean), true, 'valid paths');
   equal(new Set(marks).size, 4, 'distinct logos');
   equal(brandLogo('canal-cafe','https://example.org/real.jpg'),'https://example.org/real.jpg','real logo');

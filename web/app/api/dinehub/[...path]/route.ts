@@ -61,7 +61,8 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
   if (tenant && !/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(tenant)) return new Response(null,{status:404});
   const path = segments.slice(tenant ? 2 : 0).join("/");
   const demoLogin = process.env.DEV_AUTH === "1" && request.method === "POST" && path === "dev/sessions";
-  if (!demoLogin && !routes[request.method]?.some(route => route.test(path))) {
+  const demoDirectory = process.env.DEV_AUTH === "1" && !tenant && request.method === "GET" && path === "directory/restaurants";
+  if (!demoDirectory && !demoLogin && !routes[request.method]?.some(route => route.test(path))) {
     return Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
   }
   const headers = new Headers();

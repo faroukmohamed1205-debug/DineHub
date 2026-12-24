@@ -72,5 +72,5 @@ export function illustration(name: string) {
   } else {
     art+=repeat(3,i=>'<g transform="translate('+(-32+i*32)+' 0)"><path d="M0 -72V77" stroke="#844821" stroke-width="5"/>'+repeat(5,j=>'<rect x="-14" y="'+(-60+j*25)+'" width="28" height="23" rx="6" fill="'+(j===2?accent:i%2?'#854021':'#ca732f')+'"/><path d="M-8 '+(-56+j*25)+'l15 11" stroke="#60321b" stroke-width="3"/>')+'</g>');
   }
-  return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 250"><rect width="460" height="250" fill="'+bg+'"/><path d="M0 0L124 250H0ZM460 250L345 0H460Z" fill="#fff" opacity=".05"/><g transform="translate(230 125) rotate('+(seed%15-7)+')">'+art+'</g><g fill="#f4c45f"><circle cx="62" cy="60" r="12"/><circle cx="80" cy="78" r="6"/><circle cx="391" cy="185" r="11"/></g></svg>');
+  return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="460" height="250" viewBox="0 0 460 250"><rect width="460" height="250" fill="'+bg+'"/><path d="M0 0L124 250H0ZM460 250L345 0H460Z" fill="#fff" opacity=".05"/><g transform="translate(230 125) rotate('+(seed%15-7)+')">'+art+'</g><g fill="#f4c45f"><circle cx="62" cy="60" r="12"/><circle cx="80" cy="78" r="6"/><circle cx="391" cy="185" r="11"/></g></svg>').replace(/['()]/g, c => '%' + c.charCodeAt(0).toString(16));
 }

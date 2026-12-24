@@ -1,3 +1,4 @@
+import { DishPhoto } from '../DishPhoto';
 import { brandLogo } from '../brand';
 import { AssetImage } from '../AssetImage';
 import { useCallback, useMemo, useState } from 'react';
@@ -301,6 +302,7 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
         const copy = menuCopy(item, language);
         return (
           <MCard key={item.id}>
+            <DishPhoto item={item} en={language === 'en'} radius={app.radius.lg} />
             <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <T tone="heading" style={{ flexShrink: 1 }}>{item.name}</T>
               <T>{money(item.pricePiastres, language)}</T>

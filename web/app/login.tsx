@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { BrandLogo } from "./BrandLogo";
 import { all, api, describe, type Branch, type Restaurant, type Session } from "../lib/api";
 import { useTenantTheme } from "../lib/theme";
 
@@ -8,11 +9,37 @@ import { passwordLogin } from "../lib/password";
 
 const demo = process.env.NEXT_PUBLIC_DEV_AUTH === "1";
 
+type Venue = { restaurantId: string; slug: string; name: { ar: string; en: string } };
+
+async function demoDirectory(signal: AbortSignal) {
+  const venues = new Map<string, Venue>();
+  for (let page = 1; ; page++) {
+    const response = await fetch("/api/dinehub/directory/restaurants?pageSize=100&page=" + page, { signal });
+    if (!response.ok) break; // Single-tenant demo without the directory.
+    const { items, total }: {items: Venue[]; total: number} = await response.json();
+    for (const row of items) {
+      if (/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/.test(row.slug)) venues.set(row.slug, row);
+    }
+    if (!items.length || page * 100 >= total) break;
+  }
+  return Array.from(venues.values());
+}
+
 export function Login({ onLogin, notice }: { onLogin: (session: Session, branch: Branch) => void; notice: string }) {
   const [password, mode] = useState(!demo);
   const { tenant, theme, language, toggleLanguage } = useTenantTheme();
   const en = language === "en";
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
+  const [venues, setVenues] = useState<Venue[]>([]);
+  useEffect(() => {
+    if (!demo || password) return;
+    const controller = new AbortController();
+    demoDirectory(controller.signal).then(rows => {
+      if (!controller.signal.aborted) setVenues(rows);
+    }).catch(() => { if (!controller.signal.aborted) setVenues([]); });
+    return () => controller.abort();
+  }, [retry, password]);
+
   const [restaurant, setRestaurant] = useState("");
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState("");
@@ -87,9 +114,7 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
           style={{ backgroundColor: "var(--dh-primary)", color: "var(--dh-on-primary, var(--dh-surface))" }}
         >
           <div className="flex items-center gap-3 text-lg font-bold">
-            {theme.logoUrl
-              ? <img src={theme.logoUrl} alt="" className="h-10 w-10 rounded-full object-cover" />
-              : null}
+            <BrandLogo slug={tenant.slug} url={theme.logoUrl} className="size-10 object-contain" />
             <span>{tenant.name}</span>
           </div>
           <div>
@@ -113,12 +138,19 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
           </> : <>
           <label className="block space-y-2 text-sm font-bold">{en?"Restaurant":"المطعم"}
             <select className="field mt-2" value={restaurant} disabled={busy || !restaurants.length} onChange={event => {
+              const venue = venues.find(row => event.target.value === "venue:" + row.slug);
+              if (venue) {
+                window.location.assign("/r/" + venue.slug + "/staff");
+                return;
+              }
               setBranches([]);
               setBranchId("");
               setRestaurant(event.target.value);
             }}>
               {!restaurants.length && <option value="">اختيار المطعم</option>}
               {restaurants.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+              {venues.filter(v => v.slug !== tenant.slug && !restaurants.some(r => r.id === v.restaurantId))
+                .map(v => <option key={v.slug} value={"venue:" + v.slug}>{en ? v.name.en : v.name.ar}</option>)}
             </select>
           </label>
           <label className="block space-y-2 text-sm font-bold">{en?"Branch":"الفرع"}
