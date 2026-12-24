@@ -1,5 +1,6 @@
+import { AssetImage } from '../AssetImage';
 import { useCallback, useMemo, useState } from 'react';
-import { Image, Linking, View } from 'react-native';
+import { Linking, View } from 'react-native';
 import {
   digits,
   menuCopy,
@@ -182,9 +183,9 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
     <View style={{ gap: app.spacing.lg }}>
       <MCard>
         {detail.data?.coverUrl ? (
-          <Image
+          <AssetImage
             accessibilityLabel={title}
-            source={{ uri: detail.data.coverUrl }}
+            uri={detail.data.coverUrl}
             style={{ height: 140, borderRadius: app.radius.lg, resizeMode: 'cover', backgroundColor: app.colors.surfaceAlt }}
           />
         ) : (
@@ -207,9 +208,9 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
         <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <MRow style={{ flexShrink: 1 }}>
             {detail.data?.logoUrl ? (
-              <Image
+              <AssetImage
                 accessibilityLabel={title}
-                source={{ uri: detail.data.logoUrl }}
+                uri={detail.data.logoUrl}
                 style={{ width: 48, height: 48, borderRadius: 24, resizeMode: 'contain' }}
               />
             ) : null}

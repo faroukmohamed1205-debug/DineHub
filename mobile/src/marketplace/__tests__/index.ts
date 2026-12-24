@@ -6,6 +6,7 @@
  * the app already installs, with the native renderer stood in for.
  */
 import './dining.test';
+import './asset-url.test';
 import './favorites-store.test';
 import './cart.test';
 import './reservations.test';
