@@ -6,7 +6,10 @@ const config: NextConfig = {
   output: process.env.DINEHUB_STANDALONE === "1" ? "standalone" : undefined,
   poweredByHeader: false,
   async rewrites() {
-    return [{ source: "/live", destination: new URL("/v1/ws", upstream).href }];
+    return [
+      { source: "/live", destination: new URL("/v1/ws", upstream).href },
+      { source: "/assets/:path*", destination: new URL("/assets/:path*", upstream).href },
+    ];
   },
 };
 

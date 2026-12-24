@@ -49,7 +49,7 @@ export default function GuestMenu() {
       <header className="border-b border-line bg-panel">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-5 py-4 sm:px-8">
           <div className="me-auto flex items-center gap-3">
-            {ready && theme.logoUrl && <img src={theme.logoUrl} alt="" className="size-12 object-contain" />}
+            {ready && theme.logoUrl && <img onError={event => { event.currentTarget.style.display = "none"; }} src={theme.logoUrl} alt="" className="size-12 object-contain" />}
             {ready && <h1 className="text-xl font-bold"><bdi>{tenant.name}</bdi></h1>}
           </div>
           <button className="secondary" onClick={toggleLanguage} disabled={!preferencesReady}>
@@ -77,7 +77,7 @@ export default function GuestMenu() {
                   const tagline = en ? item.taglineEn : item.taglineAr;
                   const story = (en ? item.storyEn : item.storyAr) || item.description;
                   return <li className="panel space-y-2" key={item.id}>
-                    {item.imageUrl && <img src={item.imageUrl} alt="" loading="lazy" className="menu-photo aspect-video w-full object-cover" />}
+                    {item.imageUrl && <img onError={event => { event.currentTarget.style.display = "none"; }} src={item.imageUrl} alt="" loading="lazy" className="menu-photo aspect-video w-full object-cover" />}
                     <h3 className="text-lg font-bold"><bdi>{item.name}</bdi></h3>
                     {tagline && <p className="font-semibold">{tagline}</p>}
                     {story && <p className="text-muted">{story}</p>}
