@@ -1,5 +1,6 @@
 "use client";
 
+import { dishImage } from "../lib/dish-image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { all, money, type Branch, type Restaurant } from "../lib/api";
@@ -24,6 +25,19 @@ async function loadMenu(signal: AbortSignal) {
     if (branches.length) return all<MenuItem>(`branches/${branches[0].id}/menu`, undefined, signal);
   }
   return [];
+}
+
+function DishPhoto({item,en}: {item: MenuItem; en: boolean}) {
+  const photo = dishImage(item.name, item.imageUrl);
+  const [failed, fail] = useState<string[]>([]);
+  const uri = [photo.uri, item.imageUrl].find(path => path && !failed.includes(path));
+  if (!uri) return null;
+  return <div className="relative overflow-hidden rounded-xl">
+    <img key={uri} src={uri} alt="" loading="lazy" referrerPolicy="no-referrer"
+      className="menu-photo aspect-video w-full object-cover" onError={() => fail(old => [...old, uri])} />
+    {photo.sample && uri === photo.uri && <span className="absolute bottom-3 end-3 rounded-full bg-black/75 px-3 py-1 text-xs text-white">
+      {en ? "Illustrative photo" : "صورة توضيحية"}</span>}
+  </div>;
 }
 
 export default function GuestMenu() {
@@ -77,7 +91,7 @@ export default function GuestMenu() {
                   const tagline = en ? item.taglineEn : item.taglineAr;
                   const story = (en ? item.storyEn : item.storyAr) || item.description;
                   return <li className="panel space-y-2" key={item.id}>
-                    {item.imageUrl && <img onError={event => { event.currentTarget.style.display = "none"; }} src={item.imageUrl} alt="" loading="lazy" className="menu-photo aspect-video w-full object-cover" />}
+                    <DishPhoto item={item} en={en} />
                     <h3 className="text-lg font-bold"><bdi>{item.name}</bdi></h3>
                     {tagline && <p className="font-semibold">{tagline}</p>}
                     {story && <p className="text-muted">{story}</p>}
