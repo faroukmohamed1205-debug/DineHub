@@ -1,0 +1,40 @@
+# Standalone private preview. Requires a provisioned, isolated production-mode database.
+services:
+  postgres:
+    extends: {file: docker-compose.prod.yml, service: postgres}
+  redis:
+    extends: {file: docker-compose.prod.yml, service: redis}
+  api:
+    extends: {file: docker-compose.prod.yml, service: api}
+    environment:
+      DINEHUB_DIRECTORY: "1"
+      DINEHUB_ACCOUNTS: "1"
+      DEFAULT_TENANT_SLUG: ${DEFAULT_TENANT_SLUG:-golden-jewel}
+      SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST}
+      SMTP_USER: ${SMTP_USER:?Set SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?Set SMTP_PASSWORD}
+      SMTP_FROM: ${SMTP_FROM:?Set SMTP_FROM}
+  web:
+    extends: {file: docker-compose.prod.yml, service: web}
+    environment:
+      DINEHUB_API_ORIGIN: http://api:3000
+    ports: ["127.0.0.1:3100:3100"]
+  preview:
+    build:
+      context: ./mobile
+      dockerfile: Preview.Dockerfile
+      args:
+        PREVIEW_HOST: ${PREVIEW_HOST:?Set preview hostname}
+    environment:
+      PREVIEW_HOST: ${PREVIEW_HOST:?Set preview hostname}
+      PREVIEW_HASH: ${PREVIEW_HASH:?Set private guest bcrypt hash}
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes: ["preview_data:/data", "preview_config:/config"]
+volumes:
+  postgres:
+  redis:
+  preview_data:
+  preview_config:

@@ -200,6 +200,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Check private customer preview and blocked management routes
+        run: |
+          docker build -t dinehub-preview-test --build-arg PREVIEW_HOST=preview.invalid -f mobile/Preview.Dockerfile mobile
+          bash scripts/test-preview.sh
+
   # The operator's target environment is his own laptop running this demo under
   # Docker. Unit suites and image builds do not prove that journey still works,
   # so this job boots exactly what `bash scripts/demo.sh` boots, then drives the

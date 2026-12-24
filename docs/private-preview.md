@@ -1,0 +1,7 @@
+# Isolated customer trial
+
+Requires #82, an isolated host, DNS, TLS ports, SMTP with implicit TLS on 465, and separately initialized database roles, schema through 0007, an active default tenant and reviewed directory records. Follow DEPLOY.md for database provisioning. Never expose the demo stack. Do not reuse live data.
+
+Set production database, JWT and PII secrets outside Git plus SMTP_HOST, SMTP_FROM, SMTP_USER, SMTP_PASSWORD and PREVIEW_HOST (bare DNS name). Generate PREVIEW_HASH interactively with docker run --rm -it caddy:2 caddy hash-password. Keep bcrypt values single quoted in the private env file. Use a unique password, shared separately only with testers.
+
+After deployment approval, validate with docker compose -p dinehub-private --env-file /secure/preview.env -f docker-compose.preview.yml config --quiet. Build and start with the same arguments replacing config --quiet with up -d --build. Rebuild when the hostname changes. Check that HTTPS challenges unauthenticated visitors. Invite testers to https://PREVIEW_HOST with username guest. Use test addresses and unique passwords. Registration, email confirmation, password recovery, browsing and availability are in scope. No phone sessions, live reservations, payments, staff or platform routes through this gateway. View admin over SSH forwarding of port 3100 to the loopback-only web service. Stop with the same compose arguments and stop, retaining volumes.

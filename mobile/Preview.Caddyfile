@@ -1,0 +1,43 @@
+{$PREVIEW_HOST} {
+    basic_auth {
+        guest {$PREVIEW_HASH}
+    }
+    header {
+        X-Robots-Tag "noindex, nofollow"
+        Referrer-Policy "no-referrer"
+        X-Content-Type-Options "nosniff"
+        Cache-Control "private, no-store"
+    }
+    @read {
+        method GET HEAD
+        path_regexp menu ^(/r/[a-z0-9-]+)?/(assets/[a-zA-Z0-9_./-]+|v1/(theme|directory/(restaurants(/[a-z0-9-]+)?|areas|cuisines)|restaurants(/[a-f0-9-]+/branches)?|branches/[a-f0-9-]+/(menu|availability)))$
+    }
+    @members {
+        method POST
+        path_regexp members ^(/r/[a-z0-9-]+)?/v1/member/(signup|signin|profile|logout|code|verify-code)$
+    }
+    handle @read {
+        reverse_proxy api:3000 {
+            header_up Host api
+            header_up -Authorization
+            header_up -Cookie
+        }
+    }
+    handle @members {
+        reverse_proxy api:3000 {
+            header_up Host api
+            header_up -Authorization
+            header_up -Cookie
+        }
+    }
+    handle /v1/* {
+        respond 404
+    }
+    handle /r/* {
+        respond 404
+    }
+    handle {
+        root * /srv
+        file_server
+    }
+}
