@@ -133,7 +133,10 @@ export type Favorite = { restaurantId: string; slug: string };
 /** The only field the contract promises from POST /r/{slug}/v1/sessions. */
 export type TenantSession = { sessionToken: string };
 
-export const apiOrigin = process.env.EXPO_PUBLIC_API_ORIGIN?.trim();
+const configuredOrigin = process.env.EXPO_PUBLIC_API_ORIGIN?.trim();
+export const apiOrigin = configuredOrigin === 'same-origin' && Platform.OS === 'web' &&
+  typeof window !== 'undefined' && window.location.protocol === 'https:'
+  ? window.location.origin : configuredOrigin;
 export const demo = Platform.OS === 'web' && process.env.EXPO_PUBLIC_DEV_AUTH === '1';
 const errors: Record<string, string> = {
   INVALID_REQUEST: 'راجع البيانات اللي دخلتها وحاول تاني.',

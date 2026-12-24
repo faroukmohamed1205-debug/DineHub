@@ -57,7 +57,15 @@ export function cssVariables(theme: Theme): Record<string, string> {
 }
 
 // Typed without the DOM lib so the native bundle never depends on a browser.
+type PhoneMedia = {
+  matches: boolean;
+  addEventListener?: (event: 'change', sync: () => void) => void;
+  removeEventListener?: (event: 'change', sync: () => void) => void;
+  addListener: (sync: () => void) => void;
+  removeListener: (sync: () => void) => void;
+};
 const browser = globalThis as unknown as {
+  matchMedia?: (query: string) => PhoneMedia;
   document?: { documentElement: { lang: string; dir: string; style: { setProperty(name: string, value: string): void } } };
 };
 
@@ -89,7 +97,21 @@ const ThemeContext = createContext<Value>({
 });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const deviceMode = useColorScheme();
+  const systemMode = useColorScheme();
+  const [webDark, setWebDark] = useState<boolean>();
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !browser.matchMedia) return;
+    const media = browser.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setWebDark(media.matches);
+    sync();
+    if (media.addEventListener) {
+      media.addEventListener('change', sync);
+      return () => media.removeEventListener?.('change', sync);
+    }
+    media.addListener(sync);
+    return () => media.removeListener(sync);
+  }, []);
+  const deviceMode = webDark === undefined ? systemMode : webDark ? 'dark' : 'light';
   // undefined means auto: the customer has not overridden the phone's setting.
   const [mode, setMode] = useState<Mode>();
   const [language, setLanguageState] = useState<Language>('ar');
@@ -135,6 +157,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const root = browser.document.documentElement;
     root.lang = language;
     root.dir = language === 'ar' ? 'rtl' : 'ltr';
+    root.style.setProperty('background-color', theme.bg);
     root.style.setProperty('color-scheme', dark ? 'dark' : 'light');
     const { style } = root;
     for (const [name, value] of Object.entries(cssVariables(theme))) style.setProperty(name, value);
