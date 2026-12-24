@@ -155,7 +155,7 @@ async def send_code(body: Address, request: Request):
     return {"accepted": True}
 
 
-@router.post("/confirm")
+@router.post("/verify-code")
 async def confirm(body: Confirmation, request: Request):
     _, digest = address(body.email)
     if not body.password.strip():

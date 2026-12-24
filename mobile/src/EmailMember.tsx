@@ -54,7 +54,7 @@ export function EmailMember({ done, phoneToken, signOutPhone }: {phoneToken?: st
           change('');
           note(en ? 'If registered, check your inbox. Code expires in 10 minutes.' : 'لو البريد مسجل، راجع رسائلك. الكود صالح ١٠ دقايق.');
         } else {
-          await request('/v1/member/confirm', {method:'POST', body:{email:target,code:digits(code),password}});
+          await request('/v1/member/verify-code', {method:'POST', body:{email:target,code:digits(code),password}});
           set(undefined); mode(false); send(false); toggle(false); change(''); enter(''); address(target);
           note(en ? 'Email verified. Sign in again.' : 'تم تأكيد البريد. سجّل دخول من جديد.');
         }

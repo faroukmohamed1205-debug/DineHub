@@ -177,8 +177,8 @@ async def lifecycle(client, monkeypatch):
             assert (await client.post(member+"code", json={"email":credentials["email"]})).status_code == 200
             updated = dict(credentials, password=secrets.token_urlsafe(20))
             proof = dict(updated, code=mailbox[0])
-            assert (await client.post(member+"confirm", json=proof)).status_code == 200
-            assert (await client.post(member+"confirm", json=proof)).status_code == 401
+            assert (await client.post(member+"verify-code", json=proof)).status_code == 200
+            assert (await client.post(member+"verify-code", json=proof)).status_code == 401
             assert (await client.post(member+"profile", json=previous)).status_code == 401
             assert (await client.post(member+"signin", json=credentials)).status_code == 401
             fresh = await client.post(member+"signin", json=updated)
