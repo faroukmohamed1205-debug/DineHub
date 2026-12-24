@@ -1,4 +1,4 @@
-import { AssetImage } from '../AssetImage';
+import { DishPhoto } from '../DishPhoto';
 import { useCallback, useMemo } from 'react';
 import { View } from 'react-native';
 import { menuCopy, money, type MenuItem } from '../../api';
@@ -57,13 +57,7 @@ export function MenuScreen({
     const copy = menuCopy(item, language);
     return (
       <MCard>
-        {item.imageUrl ? (
-          <AssetImage
-            accessibilityLabel={item.name}
-            uri={item.imageUrl}
-            style={{ height: 120, borderRadius: app.radius.lg, resizeMode: 'cover' }}
-          />
-        ) : null}
+        <DishPhoto item={item} en={language === 'en'} radius={app.radius.lg} />
         <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <T tone="heading" style={{ flexShrink: 1 }}>{item.name}</T>
           <T>{money(item.pricePiastres, language)}</T>

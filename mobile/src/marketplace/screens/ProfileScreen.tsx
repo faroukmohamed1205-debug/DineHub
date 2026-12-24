@@ -43,7 +43,8 @@ export function ProfileScreen({ session, nav }: { session?: Session; nav: Market
     <View style={{ gap: app.spacing.lg }}>
       <T tone="title">{t('nav.profile')}</T>
 
-      {member && <EmailMember />}
+      {member && <EmailMember phoneToken={session?.sessionToken} signOutPhone={session ? nav.signOut : undefined} />}
+      {member && !session && <MButton label={language === "ar" ? "تأكيد رقم الموبايل" : "Verify phone"} onPress={nav.openLogin} />}
       <MCard>
         <T tone="heading">{t('profile.customer')}</T>
         {checking ? <T tone="caption" muted>{t('state.checkingBody')}</T> : null}

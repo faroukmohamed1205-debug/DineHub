@@ -173,3 +173,7 @@ p, anonymous, /v1/member/signup, create, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/member/signin, create, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/member/logout, create, r.obj.tenantId == r.sub.tenantId
 p, anonymous, /v1/member/profile, create, r.obj.tenantId == r.sub.tenantId
+
+p, anonymous, /v1/member/code, create, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/member/verify-code, create, r.obj.tenantId == r.sub.tenantId
+p, customer, /v1/member/link, create, r.obj.tenantId == r.sub.tenantId
