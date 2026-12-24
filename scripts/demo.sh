@@ -35,6 +35,8 @@ if [[ ${1:-} == --marketplace ]]; then
     sed '/^SET LOCAL ROLE dinehub_migrator;$/d' db/migrations/0006_email_members.sql |
       demo_compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub
   fi
+  sed '/^SET LOCAL ROLE dinehub_migrator;$/d' db/migrations/0007_member_identity.sql |
+    demo_compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub
   demo_compose exec -T postgres psql -X -1 -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f - < db/demo-marketplace.sql
 fi
 demo_compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub < db/demo.sql
