@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { ScrollView, View } from 'react-native';
+import { clockText, shiftDay } from '../branch-time';
 import {
   digits,
   type DirectoryFilters,
@@ -104,7 +105,9 @@ export function ExploreScreen({
   const [seating, setSeating] = useState<Mood | undefined>(
     initialMood && SEATING.includes(initialMood) ? initialMood : undefined,
   );
-  const [when, setWhen] = useState(() => formatLocalDateTime(nextSlot().startAt));
+  const [day, setDay] = useState(() => formatLocalDateTime(nextSlot().startAt).slice(0, 10));
+  const [clock, setClock] = useState(() => formatLocalDateTime(nextSlot().startAt).slice(11));
+  const today = formatLocalDateTime(Date.now()).slice(0, 10);
   const [party, setParty] = useState('2');
   const [invalid, setInvalid] = useState<string>();
   const [slot, setSlot] = useState(() => nextSlot());
@@ -182,7 +185,7 @@ export function ExploreScreen({
   const availability = useRead(availabilityLoad, 60000);
 
   const apply = () => {
-    const next = slotFromLocal(when);
+    const next = slotFromLocal(digits(day.trim()) + ' ' + (clockText(clock) ?? ''));
     const size = Number(digits(party).trim());
     if (!next || Date.parse(next.startAt) <= Date.now()) {
       setInvalid('explore.invalidWhen');
@@ -238,10 +241,10 @@ export function ExploreScreen({
       card={card}
       tables={card.branchId ? freeTablesFor(card.branchId, availability.data) : undefined}
       favorite={favorites.has(card.restaurantId)}
-      onOpen={() => nav.openRestaurant({ restaurantId: card.restaurantId, slug: card.slug ?? undefined })}
+      onOpen={() => nav.openRestaurant({ restaurantId: card.restaurantId, slug: card.slug ?? undefined, search: { slot, partySize: pageSize, mood } })}
       onToggleFavorite={() => { void favorites.toggle(card.restaurantId); }}
     />
-  ), [availability.data, favorites, nav]);
+  ), [availability.data, favorites, nav, slot, pageSize, mood]);
   const keyOfCard = useCallback((card: RestaurantCardModel) => card.key, []);
   const contentStyle = useMemo(
     () => ({ padding: app.spacing.lg, gap: app.spacing.md }),
@@ -368,8 +371,18 @@ export function ExploreScreen({
 
         <MRow style={{ flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <Field label={t('explore.partySize')} value={party} onChangeText={setParty} keyboardType="number-pad" placeholder={t('explore.partyHint')} />
-          <Field label={t('explore.date') + ' / ' + t('explore.time')} value={when} onChangeText={setWhen} autoCapitalize="none" placeholder={t('explore.whenHint')} />
+          <Field label={t('explore.date')} value={day} onChangeText={setDay} placeholder="YYYY-MM-DD" />
+          <Field label={t('explore.time')} value={clock} onChangeText={setClock} placeholder="20:00" />
         </MRow>
+        <T tone="caption" muted>{language === 'ar' ? 'بتوقيت جهازك. اضغط تطبيق قبل اختيار المطعم.' : 'Device time. Apply before choosing a restaurant.'}</T>
+        <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
+          {Array.from({ length: 7 }, (_, i) => shiftDay(today, i)).map(date =>
+            <MChip key={date} label={numerals(date.slice(5))} selected={date === day} onPress={() => setDay(date)} />)}
+        </ScrollView>
+        <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
+          {['09:00', '12:00', '14:00', '16:00', '18:00', '20:00', '22:00', '23:00'].map(time =>
+            <MChip key={time} label={numerals(time)} selected={time === clockText(clock)} onPress={() => setClock(time)} />)}
+        </ScrollView>
         {invalid ? <T tone="caption" color={app.colors.danger}>{t(invalid)}</T> : null}
         <MRow style={{ flexWrap: 'wrap' }}>
           <MChip label={t('explore.apply')} selected onPress={apply} />
