@@ -239,7 +239,10 @@ jobs:
           bash scripts/demo.sh --marketplace
           google-chrome --headless --disable-gpu --remote-debugging-port=9222 --user-data-dir="$(mktemp -d)" about:blank > /tmp/dinehub-browser.log 2>&1 &
           trap 'kill "$!" || true' EXIT
-          node scripts/venue-smoke.mjs
+          node scripts/venue-smoke.mjs || {
+            docker compose --env-file scripts/demo.env -p dinehub-marketplace -f docker-compose.yml -f docker-compose.demo.yml -f docker-compose.marketplace.yml logs --tail=45 staff
+            exit 1
+          }
       - name: Collect container logs
         if: always()
         run: |

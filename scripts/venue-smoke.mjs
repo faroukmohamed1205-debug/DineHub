@@ -1,7 +1,7 @@
 // Run against the isolated --marketplace demo on a local CI runner with Chrome.
 import assert from 'node:assert/strict';
 import {setTimeout as sleep} from 'node:timers/promises';
-const origin = 'http://127.0.0.1:3100';
+const origin = 'http://localhost:3100';
 async function get(path, init) {
   const r = await fetch(origin + '/api/dinehub/' + path, init);
   assert.equal(r.status < 300, true, path + ' HTTP ' + r.status);
@@ -45,9 +45,17 @@ async function until(expression) {
     const out = await send('Runtime.evaluate', {expression,returnByValue:true});
     if (out.result?.value) return;
   }
+  const diag = await send('Runtime.evaluate', {expression:`JSON.stringify({path:location.pathname,title:document.title,
+    counts:[...document.querySelectorAll('select')].map(s=>s.options.length),
+    menu:document.querySelectorAll('img.menu-photo').length,
+    loaded:[...document.querySelectorAll('img.menu-photo')].filter(i=>i.naturalWidth>0).length,
+    api:performance.getEntriesByType('resource').filter(r=>r.name.includes('/api/dinehub/')).map(r=>[new URL(r.name).pathname,r.responseStatus])})`, returnByValue:true});
+  console.error(diag.result?.value);
   throw Error('Timed out waiting for ' + expression);
 }
 try {
+  await send('Page.enable',{});
+  await send('Page.bringToFront',{});
   await send('Page.navigate', {url:origin+'/staff'});
   await until("document.querySelector('form select')?.options.length === 4");
   await send('Runtime.evaluate', {expression:"{const s = document.querySelector('form select'); s.value='venue:canal-cafe'; s.dispatchEvent(new Event('change',{bubbles:true}));}"});
