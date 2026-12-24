@@ -1,4 +1,5 @@
-import { Image, Pressable, Text, View } from 'react-native';
+import { AssetImage } from './AssetImage';
+import { Pressable, Text, View } from 'react-native';
 import { money } from '../api';
 import { pick, type RestaurantCardModel } from './catalog';
 import { useCopy } from './copy';
@@ -45,9 +46,9 @@ export function RestaurantCard({
   return (
     <MCard>
       {card.logoUrl ? (
-        <Image
+        <AssetImage
           accessibilityLabel={name}
-          source={{ uri: card.logoUrl }}
+          uri={card.logoUrl}
           style={{ width: 64, height: 64, borderRadius: 32, resizeMode: 'contain', backgroundColor: app.colors.surfaceAlt }}
         />
       ) : (
