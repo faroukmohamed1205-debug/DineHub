@@ -179,7 +179,22 @@ async def test_the_manager_sees_the_whole_branch_in_one_read(client):
     settled = next(row for row in settled_view["reservations"] if row["id"] == booking["id"])
     assert settled["status"] == "confirmed"
     assert settled["depositTransfer"]["status"] == "confirmed"
-    decided_claim = next(row for row in settled_view["deposits"] if row["id"] == claim["id"])
+    # A booking ten minutes ahead may fall after local midnight. Decisions
+    # belong to the branch-local review date, even for tomorrow's booking.
+    reviewed_day = await app.state.db.fetchval(
+        """SELECT (d.reviewed_at AT TIME ZONE b.time_zone)::date
+           FROM deposit_transfers d JOIN branches b ON b.tenant_id=d.tenant_id AND b.id=$2
+           WHERE d.id=$1""", UUID(str(claim["id"])), UUID(BRANCH),
+    )
+    assert reviewed_day is not None
+    decision_view = await client.get(f"/r/nile-table/v1/dashboard/{reviewed_day}", headers=headers(manager))
+    assert decision_view.status_code == 200, decision_view.text
+    assert any(row["id"] == claim["id"] for row in settled_view["deposits"]) == (day == reviewed_day.isoformat())
+    tomorrow = reviewed_day + timedelta(days=1)
+    next_view = await client.get(f"/r/nile-table/v1/dashboard/{tomorrow}", headers=headers(manager))
+    assert next_view.status_code == 200, next_view.text
+    assert all(row["id"] != claim["id"] for row in next_view.json()["deposits"])
+    decided_claim = next(row for row in decision_view.json()["deposits"] if row["id"] == claim["id"])
     assert decided_claim["status"] == "confirmed"
     assert decided_claim["reviewedAt"] is not None
 
