@@ -20,6 +20,15 @@ export function EmailProvider({ children }: {children: ReactNode}) {
 export function EmailMember({ done }: {done?: () => void}) {
   const { member, set } = useMember();
   const { en } = useGuestCopy();
+  const [joined, date] = useState('');
+  useEffect(() => {
+    if (!member) return;
+    const controller = new AbortController();
+    void request<{createdAt: string}>('/v1/member/profile', {method:'POST', body:{ticket: member.ticket}, signal:controller.signal})
+      .then(result => { if (!controller.signal.aborted) date(result.createdAt); })
+      .catch(error => { if (!controller.signal.aborted && error instanceof ApiError && error.code === 'UNAUTHENTICATED') set(undefined); });
+    return () => controller.abort();
+  }, [member, set]);
   const [signup, toggle] = useState(false);
   const [email, address] = useState('');
   const [password, change] = useState('');
@@ -50,6 +59,7 @@ export function EmailMember({ done }: {done?: () => void}) {
   return <Card>
     <Copy tone="heading">{member ? member.email : title}</Copy>
     {member ? <>
+      {joined ? <Copy>{(en ? 'Member since ' : 'عضو من ') + new Date(joined).toLocaleDateString(en ? 'en-GB' : 'ar-EG')}</Copy> : null}
       <Copy>{en ? 'Email account. Booking requires phone verification.' : 'حساب بالبريد الإلكتروني. الحجز محتاج تأكيد الموبايل.'}</Copy>
       <Button secondary disabled={busy} label={en ? 'Sign out' : 'تسجيل الخروج'} onPress={submit} />
     </> : <>

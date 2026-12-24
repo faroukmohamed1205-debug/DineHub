@@ -1,4 +1,3 @@
-import { EmailProvider } from './EmailMember';
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -6,6 +5,7 @@ import { AppState, BackHandler, Image, Platform, ScrollView, StatusBar, StyleShe
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, deadline, list, request, type Branch, type Mood, type Reservation, type Session, type Table } from './api';
 import { Detail, Tables, type Search } from './Discovery';
+import { EmailProvider } from './EmailMember';
 import { Login } from './Login';
 import { CapabilitiesProvider, useCapabilities } from './marketplace/capabilities';
 import { directionOf, useCopy } from './marketplace/copy';
@@ -403,7 +403,7 @@ function CustomerApp({target, changeTenant}: {target?:RestaurantRef; changeTenan
       case 'bookings': content = <BookingsScreen token={token} nav={nav} />; break;
       case 'favorites': content = <FavoritesScreen nav={nav} />; break;
       case 'profile': content = <ProfileScreen session={session} nav={nav} />; break;
-      case 'login': content = <Login onMember={() => setHistory(resetTo<Screen>({ name: 'profile' }))} onLogin={login} onBrowse={() => setHistory(resetTo<Screen>(HOME))} />; break;
+      case 'login': content = <Login booking={!!screen.next} onMember={() => setHistory(resetTo<Screen>({ name: 'profile' }))} onLogin={login} onBrowse={() => setHistory(resetTo<Screen>(HOME))} />; break;
       case 'restaurant': content = <RestaurantScreen target={screen.target} nav={nav} />; break;
       case 'menu':
         content = (

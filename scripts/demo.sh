@@ -29,6 +29,12 @@ wait_for_http() {
 demo_compose up -d --build
 wait_for_http "$api/health"
 if [[ ${1:-} == --marketplace ]]; then
+  # Older marketplace volumes predate email registration. This database is
+  # local only and initialized as dinehub, not the production migration user.
+  if [[ "$(demo_compose exec -T postgres psql -XAt -U dinehub -d dinehub -c "SELECT to_regclass('public.email_members') IS NULL")" == t ]]; then
+    sed '/^SET LOCAL ROLE dinehub_migrator;$/d' db/migrations/0006_email_members.sql |
+      demo_compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub
+  fi
   demo_compose exec -T postgres psql -X -1 -v ON_ERROR_STOP=1 -U dinehub -d dinehub -f - < db/demo-marketplace.sql
 fi
 demo_compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U dinehub -d dinehub < db/demo.sql

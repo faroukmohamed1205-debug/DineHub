@@ -11,7 +11,7 @@ const clientId = process.env.EXPO_PUBLIC_OIDC_CLIENT_ID?.trim();
 const authorizationEndpoint = process.env.EXPO_PUBLIC_OIDC_AUTHORIZATION_URL?.trim();
 const tokenEndpoint = process.env.EXPO_PUBLIC_OIDC_TOKEN_URL?.trim();
 
-export function Login({ onLogin, onBrowse, onMember }: { onMember?: () => void; onLogin: (session: Session) => Promise<void>; onBrowse?: () => void }) {
+export function Login({ onLogin, onBrowse, onMember, booking }: { booking?: boolean; onMember?: () => void; onLogin: (session: Session) => Promise<void>; onBrowse?: () => void }) {
   const { en, t } = useGuestCopy();
   const { member } = useMember();
   const [phone, setPhone] = useState('');
@@ -67,7 +67,7 @@ export function Login({ onLogin, onBrowse, onMember }: { onMember?: () => void; 
   }
   return <>
     <EmailMember done={onMember} />
-    {(!demo || !member) && <>
+    {(!demo || (booking && !member)) && <>
     <Copy tone="title">{t('احجز ترابيزتك')}</Copy>
     {!demo && <Copy tone="muted">{t('ادخل رقم موبايلك، وكمّل التحقق بالكود اللي هيوصلك في رسالة.')}</Copy>}
     <Card>
