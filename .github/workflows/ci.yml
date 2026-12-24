@@ -226,6 +226,23 @@ jobs:
         run: |
           set -o pipefail
           bash scripts/demo-smoke.sh 2>&1 | tee demo-smoke.log
+      - name: Exercise password-gated customer trial without a public tunnel
+        run: |
+          bash scripts/test-preview-http.sh
+          bash scripts/share-friends.sh --check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check marketplace staff and menu images
+        run: |
+          docker compose --env-file scripts/demo.env -f docker-compose.yml -f docker-compose.demo.yml stop
+          bash scripts/demo.sh --marketplace
+          google-chrome --headless --disable-gpu --remote-debugging-port=9222 --user-data-dir="$(mktemp -d)" about:blank > /tmp/dinehub-browser.log 2>&1 &
+          trap 'kill "$!" || true' EXIT
+          node scripts/venue-smoke.mjs || {
+            docker compose --env-file scripts/demo.env -p dinehub-marketplace -f docker-compose.yml -f docker-compose.demo.yml -f docker-compose.marketplace.yml logs --tail=45 staff
+            exit 1
+          }
       - name: Collect container logs
         if: always()
         run: |

@@ -1,3 +1,4 @@
+import { DishPhoto } from './DishPhoto';
 import { useState } from 'react';
 import { TextInput, View } from 'react-native';
 import { money } from '../api';
@@ -109,6 +110,7 @@ export function DishPicks({ dishes, choose }: { dishes: MenuDish[]; choose: (dis
         {badRequest || dirty ? null : limit === 0 ? <T>{ar ? 'اكتب مبلغ صحيح أكبر من صفر' : 'Enter a positive whole amount'}</T>
           : rows.length ? rows.map(({ dish, total }) => (
             <View key={dish.id} style={{ gap: 6, paddingTop: 10, borderTopWidth: 1, borderTopColor: app.colors.surfaceAlt }}>
+              <DishPhoto item={dish} en={!ar} radius={app.radius.lg} />
               <T tone="heading">{ar ? dish.nameAr || dish.name : dish.name}</T>
               <T>{numerals(guests)} × {money(dish.pricePiastres, language)} · {ar ? 'من ' : 'from '}{money(total, language)}</T>
               <MButton label={ar ? 'اختار التفاصيل والكمية' : 'Choose options and quantity'} onPress={() => choose(dish)} />

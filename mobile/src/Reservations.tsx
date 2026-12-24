@@ -1,3 +1,4 @@
+import { DishPhoto } from './marketplace/DishPhoto';
 import { receiptPayload } from './receipt';
 import { useGuestCopy } from './guestCopy';
 import { randomUUID } from 'expo-crypto';
@@ -302,6 +303,7 @@ export function Preorder({ reservation, token }: { reservation: Reservation; tok
       available.map(item => {
         const { tagline, story } = menuCopy(item, language);
         return <Card key={item.id}>
+          <DishPhoto item={item} en={en} radius={12} />
           <Copy tone="heading">{item.name}</Copy>
           {tagline && <Copy tone="accent">{tagline}</Copy>}
           {story && <Copy tone="muted">{story}</Copy>}

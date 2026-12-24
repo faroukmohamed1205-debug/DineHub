@@ -1,3 +1,5 @@
+import { DishPhoto } from '../DishPhoto';
+import { brandLogo } from '../brand';
 import { AssetImage } from '../AssetImage';
 import { useCallback, useMemo, useState } from 'react';
 import { Linking, View } from 'react-native';
@@ -135,6 +137,7 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
   const depositPiastres = detail.data ? detail.data.depositPiastres : selected.depositPiastres;
   const timeZone = detail.data?.timeZone ?? selected.timeZone;
   const title = pick(name, language);
+  const logo = brandLogo(slug, detail.data?.logoUrl);
   const monogram = title.trim().slice(0, 1) || '\u00b7';
   const favourite = restaurantId ? favorites.has(restaurantId) : false;
   const canToggle = restaurantId !== undefined && !(guest && slug === undefined);
@@ -147,7 +150,7 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
   return (
     <View style={{ gap: app.spacing.lg }}>
       <MCard>
-        {detail.data?.coverUrl ? (
+        {detail.data?.coverUrl && !detail.data.coverUrl.startsWith("https://demo.invalid/") ? (
           <AssetImage
             accessibilityLabel={title}
             uri={detail.data.coverUrl}
@@ -172,10 +175,10 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
 
         <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <MRow style={{ flexShrink: 1 }}>
-            {detail.data?.logoUrl ? (
+            {logo ? (
               <AssetImage
                 accessibilityLabel={title}
-                uri={detail.data.logoUrl}
+                uri={logo}
                 style={{ width: 48, height: 48, borderRadius: 24, resizeMode: 'contain' }}
               />
             ) : null}
@@ -299,6 +302,7 @@ export function RestaurantScreen({ target, nav }: { target: RestaurantRef; nav: 
         const copy = menuCopy(item, language);
         return (
           <MCard key={item.id}>
+            <DishPhoto item={item} en={language === 'en'} radius={app.radius.lg} />
             <MRow style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <T tone="heading" style={{ flexShrink: 1 }}>{item.name}</T>
               <T>{money(item.pricePiastres, language)}</T>

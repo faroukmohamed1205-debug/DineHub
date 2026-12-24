@@ -1,5 +1,7 @@
 "use client";
 
+import { BrandLogo } from "../BrandLogo";
+
 import { useRef, useCallback, useEffect, useState } from "react";
 import { logout as signOut, rotate } from "../../lib/password";
 import { type Branch, type Session } from "../../lib/api";
@@ -69,7 +71,7 @@ export default function Home() {
       <header className="border-b border-line bg-panel">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-4 px-5 py-4 sm:px-8">
           <div className="me-auto flex items-center gap-3">
-            {theme.logoUrl && <img src={theme.logoUrl} alt={tenant.name} className="size-9 rounded-full object-cover" />}
+            {<BrandLogo slug={tenant.slug} url={theme.logoUrl} className="size-9 object-contain" />}
             <div>
               <p className="text-lg font-bold brand">{tenant.name}</p>
               <p className="text-xs text-muted"><bdi>{branch.name}</bdi> · {en?role:roleLabels[role]}</p>

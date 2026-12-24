@@ -1,6 +1,8 @@
 "use client";
 
-import { dishImage } from "../lib/dish-image";
+import { BrandLogo } from "./BrandLogo";
+
+import { dishImage, illustration } from "../lib/dish-image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { all, money, type Branch, type Restaurant } from "../lib/api";
@@ -31,11 +33,15 @@ function DishPhoto({item,en}: {item: MenuItem; en: boolean}) {
   const photo = dishImage(item.name, item.imageUrl);
   const [failed, fail] = useState<string[]>([]);
   const uri = [photo.uri, item.imageUrl].find(path => path && !failed.includes(path));
-  if (!uri) return null;
+  const [loaded, show] = useState("");
+  const visible = !!uri && loaded === uri;
   return <div className="relative overflow-hidden rounded-xl">
-    <img key={uri} src={uri} alt="" loading="lazy" referrerPolicy="no-referrer"
-      className="menu-photo aspect-video w-full object-cover" onError={() => fail(old => [...old, uri])} />
-    {photo.sample && uri === photo.uri && <span className="absolute bottom-3 end-3 rounded-full bg-black/75 px-3 py-1 text-xs text-white">
+    <img src={illustration(item.name)} alt="" width={460} height={250}
+      className="menu-photo block h-auto w-full" />
+    {uri && <img key={uri} src={uri} alt={item.name} loading="lazy" referrerPolicy="no-referrer"
+      className="absolute inset-0 size-full object-cover" style={{opacity:visible ? 1 : 0}}
+      onLoad={() => show(uri)} onError={() => fail(old => [...old, uri])} />}
+    {(!visible || (photo.sample && uri === photo.uri)) && <span className="absolute bottom-3 end-3 rounded-full bg-black/75 px-3 py-1 text-xs text-white">
       {en ? "Illustrative photo" : "صورة توضيحية"}</span>}
   </div>;
 }
@@ -63,7 +69,7 @@ export default function GuestMenu() {
       <header className="border-b border-line bg-panel">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-5 py-4 sm:px-8">
           <div className="me-auto flex items-center gap-3">
-            {ready && theme.logoUrl && <img onError={event => { event.currentTarget.style.display = "none"; }} src={theme.logoUrl} alt="" className="size-12 object-contain" />}
+            {ready && <BrandLogo slug={tenant.slug} url={theme.logoUrl} className="size-12 object-contain" />}
             {ready && <h1 className="text-xl font-bold"><bdi>{tenant.name}</bdi></h1>}
           </div>
           <button className="secondary" onClick={toggleLanguage} disabled={!preferencesReady}>

@@ -1,8 +1,9 @@
+import { brandLogo, switchScheme } from './marketplace/brand';
 import { AssetImage } from './marketplace/AssetImage';
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AppState, BackHandler, Platform, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Pressable, Text, Platform, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError, deadline, list, request, type Branch, type Mood, type Reservation, type Session, type Table } from './api';
 import { Detail, Tables, type Search } from './Discovery';
@@ -170,6 +171,7 @@ function useLayout() {
     frame: { flex: 1, width: '100%', maxWidth: 620, alignSelf: 'center', direction },
     header: {
       minHeight: 64,
+      flexWrap: 'wrap',
       paddingHorizontal: app.spacing.lg,
       paddingVertical: app.spacing.sm,
       flexDirection: 'row',
@@ -225,7 +227,7 @@ function CustomerApp({target, changeTenant}: {target?:RestaurantRef; changeTenan
   const { tenant } = useTheme();
   const {
     app, appName, ready: marketplaceReady, error: themeError, refresh: refreshTheme,
-    scheme, language, setLanguage,
+    scheme, language, setLanguage, setModePreference,
   } = useMarketplace();
   const { t } = useCopy();
   const [history, setHistory] = useState<Screen[]>(target ? [HOME, {name:'restaurant', target}] : [HOME]);
@@ -236,6 +238,7 @@ function CustomerApp({target, changeTenant}: {target?:RestaurantRef; changeTenan
   const keys = useRef(new Map<string, string>());
   const styles = useLayout();
   const en = language === 'en';
+  const logo = brandLogo(tenant.slug, app.logoUrl);
   const dark = scheme === 'dark';
   const booking = useAction();
   const logout = useAction();
@@ -479,11 +482,16 @@ function CustomerApp({target, changeTenant}: {target?:RestaurantRef; changeTenan
           <View style={styles.frame}>
             <View style={styles.header}>
               <View style={styles.brand}>
-                {app.logoUrl ? <AssetImage accessibilityLabel={appName} uri={app.logoUrl} style={styles.logo} /> : null}
+                {logo ? <AssetImage accessibilityLabel={appName} uri={logo} style={styles.logo} /> : null}
                 <T tone="title" numberOfLines={1}>{appName}</T>
               </View>
               <View style={styles.actions}>
-                <MButton label={en ? 'العربية' : 'English'} variant="ghost" onPress={() => setLanguage(en ? 'ar' : 'en')} />
+                <Pressable accessibilityRole="button" accessibilityLabel={dark ? (en ? 'Light mode' : 'الوضع الفاتح') : (en ? 'Dark mode' : 'الوضع الداكن')}
+                  style={{width:44,height:44,borderRadius:22,alignItems:'center',justifyContent:'center',backgroundColor:app.colors.surfaceAlt}}
+                  onPress={() => setModePreference(switchScheme(dark))}>
+                  <Text style={{fontSize:24,color:app.colors.text}}>{dark ? '☀' : '☾'}</Text>
+                </Pressable>
+                <MButton label={en ? 'عربي' : 'EN'} variant="ghost" onPress={() => setLanguage(en ? 'ar' : 'en')} />
                 {canGoBack(history) ? <MButton label={t('common.back')} variant="secondary" onPress={() => { back(); }} /> : null}
               </View>
             </View>

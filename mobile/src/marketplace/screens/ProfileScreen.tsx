@@ -84,7 +84,7 @@ export function ProfileScreen({ session, nav }: { session?: Session; nav: Market
               key={theme.value}
               label={t(theme.labelKey)}
               selected={modePreference === theme.value}
-              onPress={ready ? () => setModePreference(theme.value) : undefined}
+              onPress={() => setModePreference(theme.value)}
             />
           ))}
         </MRow>
