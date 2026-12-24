@@ -24,6 +24,7 @@ test('demo logos resolve, custom branding wins, and dark mode is reversible', ()
   const marks = ['golden-jewel','canal-cafe','cedar-grill','nile-table'].map(slug =>
     assetUrl(brandLogo(slug,'https://demo.invalid/logo') ?? '', 'https://example.org'));
   equal(marks.every(path => path?.startsWith('/brands/')), true, 'bundled logos');
+  equal(brandLogo('golden-jewel', 'http://api:3000/assets/golden-jewel.svg'), marks[0], 'internal host');
   equal(marks.every(Boolean), true, 'valid paths');
   equal(new Set(marks).size, 4, 'distinct logos');
   equal(brandLogo('canal-cafe','https://example.org/real.jpg'),'https://example.org/real.jpg','real logo');

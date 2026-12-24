@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Image, View } from 'react-native';
+import { DishPhoto } from './DishPhoto';
+import { View } from 'react-native';
 import { money } from '../api';
 import { Field } from './Field';
 import { MBadge, MButton, MCard, MChip, MRow, T } from './kit';
@@ -94,13 +95,7 @@ export function ItemCustomization({
 
   return (
     <MCard>
-      {dish.imageUrl ? (
-        <Image
-          accessibilityLabel={name}
-          source={{ uri: dish.imageUrl }}
-          style={{ height: 180, borderRadius: app.radius.lg, resizeMode: 'cover' }}
-        />
-      ) : null}
+      <DishPhoto item={dish} en={language === 'en'} radius={app.radius.lg} />
 
       <T tone="title">{name}</T>
       {description.length > 0 ? <T tone="caption" muted>{description}</T> : null}
