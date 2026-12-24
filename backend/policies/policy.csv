@@ -168,3 +168,8 @@ p, customer, /v1/me/favorites, read, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/me/favorites, create, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/me/favorites/:id, delete, r.obj.tenantId == r.sub.tenantId
 p, customer, /v1/me/account, delete, r.obj.tenantId == r.sub.tenantId
+
+p, anonymous, /v1/member/signup, create, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/member/signin, create, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/member/logout, create, r.obj.tenantId == r.sub.tenantId
+p, anonymous, /v1/member/profile, create, r.obj.tenantId == r.sub.tenantId

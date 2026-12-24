@@ -151,6 +151,24 @@ async def lifecycle(client, monkeypatch):
         monkeypatch.setitem(app.state._state, "jwks", None)
         with monkeypatch.context() as identity:
             guest, _ = await guest_token(client, identity, slug)
+        if slug == "fixture-a":
+            credentials = dict(email="Person@example.org", password=secrets.token_urlsafe(20))
+            member = venue + "/member/"
+            assert (await client.post(member+"signup", json=dict(credentials, password="short"))).status_code == 400
+            created = await client.post(member+"signup", json=credentials)
+            assert created.status_code == 201, created.text
+            credentials["email"] = "person@example.org"
+            assert (await client.post(member+"signup", json=credentials)).status_code == 401
+            assert (await client.post(member+"signin", json=dict(credentials, password=secret))).status_code == 401
+            result = await client.post(member+"signin", json=credentials)
+            assert result.status_code == 200, result.text
+            ticket = dict(ticket=result.json()["ticket"])
+            assert (await client.post(member+"profile", json=ticket)).json()["phoneVerified"] is False
+            assert (await client.get(url, headers=auth(ticket["ticket"]))).status_code in (401, 403)
+            assert (await client.post(member+"logout", json=ticket)).status_code == 200
+            assert (await client.post(member+"profile", json=ticket)).status_code == 401
+            stats = (await client.get(url, headers=headers)).json()["members"]
+            assert stats["recent"] == stats["total"] == 1 and stats["latest"]
         start = datetime.now(UTC).replace(hour=10) + timedelta(days=2)
         available = await client.get(
             venue + "/branches/" + listing.json()["branchId"] + "/availability",

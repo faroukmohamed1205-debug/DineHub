@@ -179,7 +179,10 @@ async def onboarding_list(request: Request, after: UUID | None = None):
             WHERE $1::uuid IS NULL OR id>$1 ORDER BY id LIMIT 51""",
             after,
         )
-        return {"items": [dict(r) for r in rows[:50]], "next": rows[49]["id"] if len(rows) > 50 else None}
+        stats = await db.fetchrow(
+            """SELECT count(*) AS total, count(*) FILTER (WHERE created_at >= now()-interval '24 hours') AS recent,
+               max(created_at) AS latest FROM email_members""")
+        return {"members": dict(stats), "items": [dict(r) for r in rows[:50]], "next": rows[49]["id"] if len(rows) > 50 else None}
 
 
 @router.get(ROOT + "/{draft}")

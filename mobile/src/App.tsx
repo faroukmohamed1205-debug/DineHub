@@ -1,3 +1,4 @@
+import { EmailProvider } from './EmailMember';
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -209,13 +210,13 @@ export default function App() {
     if (next.slug) { selectTenant(next.slug); switchTo(next); }
   }, []);
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider><EmailProvider>
       <ThemeProvider key={target?.slug}>
         <MarketplaceProvider>
           <CustomerApp target={target} changeTenant={changeTenant} />
         </MarketplaceProvider>
       </ThemeProvider>
-    </SafeAreaProvider>
+    </EmailProvider></SafeAreaProvider>
   );
 }
 
@@ -402,7 +403,7 @@ function CustomerApp({target, changeTenant}: {target?:RestaurantRef; changeTenan
       case 'bookings': content = <BookingsScreen token={token} nav={nav} />; break;
       case 'favorites': content = <FavoritesScreen nav={nav} />; break;
       case 'profile': content = <ProfileScreen session={session} nav={nav} />; break;
-      case 'login': content = <Login onLogin={login} onBrowse={() => setHistory(resetTo<Screen>(HOME))} />; break;
+      case 'login': content = <Login onMember={() => setHistory(resetTo<Screen>({ name: 'profile' }))} onLogin={login} onBrowse={() => setHistory(resetTo<Screen>(HOME))} />; break;
       case 'restaurant': content = <RestaurantScreen target={screen.target} nav={nav} />; break;
       case 'menu':
         content = (

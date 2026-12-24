@@ -1,3 +1,4 @@
+import { EmailMember, useMember } from './EmailMember';
 import { useGuestCopy } from './guestCopy';
 import { AuthRequest, exchangeCodeAsync, makeRedirectUri, Prompt } from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
@@ -10,8 +11,9 @@ const clientId = process.env.EXPO_PUBLIC_OIDC_CLIENT_ID?.trim();
 const authorizationEndpoint = process.env.EXPO_PUBLIC_OIDC_AUTHORIZATION_URL?.trim();
 const tokenEndpoint = process.env.EXPO_PUBLIC_OIDC_TOKEN_URL?.trim();
 
-export function Login({ onLogin, onBrowse }: { onLogin: (session: Session) => Promise<void>; onBrowse?: () => void }) {
+export function Login({ onLogin, onBrowse, onMember }: { onMember?: () => void; onLogin: (session: Session) => Promise<void>; onBrowse?: () => void }) {
   const { en, t } = useGuestCopy();
+  const { member } = useMember();
   const [phone, setPhone] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -64,6 +66,8 @@ export function Login({ onLogin, onBrowse }: { onLogin: (session: Session) => Pr
     }
   }
   return <>
+    <EmailMember done={onMember} />
+    {(!demo || !member) && <>
     <Copy tone="title">{t('احجز ترابيزتك')}</Copy>
     {!demo && <Copy tone="muted">{t('ادخل رقم موبايلك، وكمّل التحقق بالكود اللي هيوصلك في رسالة.')}</Copy>}
     <Card>
@@ -71,7 +75,7 @@ export function Login({ onLogin, onBrowse }: { onLogin: (session: Session) => Pr
       {!demo && <Input label={t('رقم الموبايل')} value={phone} onChangeText={setPhone} placeholder={t('٠١٠١٢٣٤٥٦٧٨')} keyboardType="phone-pad" autoComplete="tel" editable={!busy} />}
       {error && <Copy tone="error">{t(error)}</Copy>}
       <Button label={busy ? t('جاري التحقق…') : demo ? t('ادخل بحساب العرض المحلي') : t('كمّل للتحقق')} onPress={verify} disabled={busy} />
-    </Card>
+    </Card></>}
     {onBrowse && <Button label={t('شوف المطاعم')} onPress={onBrowse} disabled={busy} secondary />}
   </>;
 }
