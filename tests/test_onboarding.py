@@ -62,6 +62,7 @@ async def test_clean_onboarding(monkeypatch):
         monkeypatch.delenv("DATABASE_URL", raising=False)
         monkeypatch.setenv("PGDATABASE", name)
         monkeypatch.setenv("DINEHUB_DIRECTORY", "1")
+        monkeypatch.setenv("DINEHUB_ACCOUNTS", "1")
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, client=("192.0.2.71", 9000)), base_url="http://test"
@@ -167,6 +168,23 @@ async def lifecycle(client, monkeypatch):
             assert (await client.get(url, headers=auth(ticket["ticket"]))).status_code in (401, 403)
             assert (await client.post(member+"logout", json=ticket)).status_code == 200
             assert (await client.post(member+"profile", json=ticket)).status_code == 401
+            mailbox = []
+            for setting in ("SMTP_HOST", "SMTP_FROM", "SMTP_USER", "SMTP_PASSWORD"):
+                monkeypatch.setenv(setting, "test")
+            monkeypatch.setattr("backend.email_members.deliver", lambda _, code: mailbox.append(code))
+            previous = {"ticket": created.json()["ticket"]}
+            assert (await client.post(member+"link", headers=auth(guest), json=previous)).status_code == 401
+            assert (await client.post(member+"code", json={"email":credentials["email"]})).status_code == 200
+            updated = dict(credentials, password=secrets.token_urlsafe(20))
+            proof = dict(updated, code=mailbox[0])
+            assert (await client.post(member+"confirm", json=proof)).status_code == 200
+            assert (await client.post(member+"confirm", json=proof)).status_code == 401
+            assert (await client.post(member+"profile", json=previous)).status_code == 401
+            assert (await client.post(member+"signin", json=credentials)).status_code == 401
+            fresh = await client.post(member+"signin", json=updated)
+            linked = {"ticket":fresh.json()["ticket"]}
+            assert (await client.post(member+"link", headers=auth(guest), json=linked)).status_code == 200
+            assert (await client.post(member+"profile", json=linked)).json()["phoneVerified"]
             stats = (await client.get(url, headers=headers)).json()["members"]
             assert stats["recent"] == stats["total"] == 1 and stats["latest"]
         start = datetime.now(UTC).replace(hour=10) + timedelta(days=2)

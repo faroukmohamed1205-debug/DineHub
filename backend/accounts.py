@@ -240,6 +240,9 @@ async def erase_account(request: Request):
                 UPDATE customers SET account_id=NULL,verified_at=NULL,erased_at=now(),
                     phone_hash=gen_random_bytes(32),phone_enc=NULL,name_enc=NULL,email_enc=NULL WHERE id=$1
             """, customer)
+        await db.execute("SELECT set_config('app.platform','on',true)")
+        await db.execute("DELETE FROM email_members WHERE account_id=$1", account)
+        await db.execute("SELECT set_config('app.platform','off',true)")
         await db.execute("DELETE FROM customer_favorites WHERE account_id=$1", account)
         await db.execute("""
             UPDATE customer_accounts SET phone_digest=NULL,phone_enc=NULL,name_enc=NULL,deleted_at=now()
