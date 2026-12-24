@@ -1,6 +1,6 @@
 "use client";
 
-import { dishImage } from "../lib/dish-image";
+import { dishImage, illustration } from "../lib/dish-image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { all, money, type Branch, type Restaurant } from "../lib/api";
@@ -31,11 +31,12 @@ function DishPhoto({item,en}: {item: MenuItem; en: boolean}) {
   const photo = dishImage(item.name, item.imageUrl);
   const [failed, fail] = useState<string[]>([]);
   const uri = [photo.uri, item.imageUrl].find(path => path && !failed.includes(path));
-  if (!uri) return null;
+  const source = uri || illustration(item.name);
+  if (failed.includes(source)) return null;
   return <div className="relative overflow-hidden rounded-xl">
-    <img key={uri} src={uri} alt="" loading="lazy" referrerPolicy="no-referrer"
-      className="menu-photo aspect-video w-full object-cover" onError={() => fail(old => [...old, uri])} />
-    {photo.sample && uri === photo.uri && <span className="absolute bottom-3 end-3 rounded-full bg-black/75 px-3 py-1 text-xs text-white">
+    <img key={source} src={source} alt="" loading="lazy" referrerPolicy="no-referrer"
+      className="menu-photo aspect-video w-full object-cover" onError={() => fail(old => [...old, source])} />
+    {(!uri || (photo.sample && uri === photo.uri)) && <span className="absolute bottom-3 end-3 rounded-full bg-black/75 px-3 py-1 text-xs text-white">
       {en ? "Illustrative photo" : "صورة توضيحية"}</span>}
   </div>;
 }

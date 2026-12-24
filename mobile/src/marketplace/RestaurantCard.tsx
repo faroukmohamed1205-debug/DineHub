@@ -1,3 +1,4 @@
+import { brandLogo } from './brand';
 import { AssetImage } from './AssetImage';
 import { Pressable, Text, View } from 'react-native';
 import { money } from '../api';
@@ -36,6 +37,7 @@ export function RestaurantCard({
   const { app } = useMarketplace();
   const { t, language, numerals } = useCopy();
   const name = pick(card.name, language);
+  const logo = brandLogo(card.slug, card.logoUrl);
   const monogram = name.trim().slice(0, 1) || '\u00b7';
   const level = card.priceRange === null ? null : (card.priceRange as 1 | 2 | 3 | 4);
   const place = [
@@ -45,10 +47,10 @@ export function RestaurantCard({
 
   return (
     <MCard>
-      {card.logoUrl ? (
+      {logo ? (
         <AssetImage
           accessibilityLabel={name}
-          uri={card.logoUrl}
+          uri={logo}
           style={{ width: 64, height: 64, borderRadius: 32, resizeMode: 'contain', backgroundColor: app.colors.surfaceAlt }}
         />
       ) : (
