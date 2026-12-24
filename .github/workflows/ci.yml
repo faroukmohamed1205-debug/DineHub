@@ -226,6 +226,8 @@ jobs:
         run: |
           set -o pipefail
           bash scripts/demo-smoke.sh 2>&1 | tee demo-smoke.log
+      - name: Exercise password-gated customer trial without a public tunnel
+        run: bash scripts/share-friends.sh --check
       - name: Collect container logs
         if: always()
         run: |
