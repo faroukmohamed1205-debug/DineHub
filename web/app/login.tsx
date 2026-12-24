@@ -30,6 +30,7 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
   const { tenant, theme, language, toggleLanguage } = useTenantTheme();
   const en = language === "en";
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
+  const [retry, setRetry] = useState(0);
   const [venues, setVenues] = useState<Venue[]>([]);
   useEffect(() => {
     if (!demo || password) return;
@@ -46,7 +47,6 @@ export function Login({ onLogin, notice }: { onLogin: (session: Session, branch:
   const [catalogError, setCatalogError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     if (password) return;
